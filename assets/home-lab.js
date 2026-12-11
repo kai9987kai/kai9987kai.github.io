@@ -202,3 +202,8 @@ installButton.addEventListener('click', async () => {
   installButton.hidden = true;
   await prompt.prompt();
 });
+
+// Keep the Pages menu open while its native directory disclosure is toggled.
+document.querySelector('.home-page-directory summary').addEventListener('click', event => {
+  event.stopPropagation();
+});
