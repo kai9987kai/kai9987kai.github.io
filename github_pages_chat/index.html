@@ -367,8 +367,6 @@
     </section>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/blakejs@1.2.1/blake2b.min.js"></script>
   <script src="chat_feature_ctxv2.generated.js"></script>
   <script>
     const state = {
@@ -378,6 +376,7 @@
       recentAssistant: [],
       loading: false,
       apiSessionId: (self.crypto && crypto.randomUUID) ? crypto.randomUUID() : `sess-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+      onnxRuntime: null,
       onnxSession: null,
       onnxMetaRaw: null,
       onnxModelSource: '',
@@ -1077,9 +1076,12 @@
     }
 
     async function loadFromBrowserOnnx() {
-      if (typeof ort === 'undefined' || !ort?.InferenceSession) {
-        throw new Error('onnxruntime-web failed to load.');
-      }
+      setStatus('Loading browser inference libraries...', 'warn');
+      const [ort, hashing] = await Promise.all([
+        import('https://cdn.jsdelivr.net/npm/onnxruntime-web@1.23.2/dist/ort.wasm.min.mjs'),
+        import('https://cdn.jsdelivr.net/npm/blakejs@1.2.1/+esm')
+      ]);
+      self.blakejs = hashing;
       if (!self.ChatFeatureCtxV2 || typeof ChatFeatureCtxV2.textToModelInput !== 'function') {
         throw new Error('ChatFeatureCtxV2 encoder not loaded.');
       }
@@ -1118,6 +1120,8 @@
 
       if (ort.env?.wasm) {
         ort.env.wasm.simd = true;
+        ort.env.wasm.numThreads = 1;
+        ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.23.2/dist/';
       }
       const session = await ort.InferenceSession.create(onnxBytes, { executionProviders: ['wasm'] });
       setLoadProgress({
@@ -1127,6 +1131,7 @@
       });
       const featureMode = String(meta.featureMode || 'context_v2').toLowerCase();
 
+      state.onnxRuntime = ort;
       state.onnxSession = session;
       state.onnxMetaRaw = rawMeta;
       state.onnxModelSource = onnxSource;
@@ -1170,7 +1175,7 @@
 
       const tInf0 = performance.now();
       const inputName = (state.onnxSession.inputNames && state.onnxSession.inputNames[0]) || 'x';
-      const tensor = new ort.Tensor('float32', featVec, [1, 1, ChatFeatureCtxV2.FEAT_DIM]);
+      const tensor = new state.onnxRuntime.Tensor('float32', featVec, [1, 1, ChatFeatureCtxV2.FEAT_DIM]);
       const outputs = await state.onnxSession.run({ [inputName]: tensor });
       const outputName = (state.onnxSession.outputNames && state.onnxSession.outputNames[0]) || Object.keys(outputs)[0];
       const out = outputs[outputName];
@@ -1327,6 +1332,8 @@
       }
     });
 
+    const initialMode = new URLSearchParams(location.search).get('mode');
+    if (['static', 'onnx', 'api'].includes(initialMode)) els.runMode.value = initialMode;
     clearChatUI();
     applyModeUI();
   </script>
