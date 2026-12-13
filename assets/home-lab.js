@@ -51,8 +51,15 @@ if (context) {
     bloom: 'Cyan and blue curves radiate from the center like petals.',
   };
   const share = signal.querySelector('.home-signal-share');
+  const playButton = share.querySelector('[data-play-sketch]');
   const shareField = share.querySelector('input');
   const shareMessage = share.querySelector('[aria-live]');
+  const phaseValue = signal.querySelector('.home-phase-value');
+  const width = canvas.width;
+  const height = canvas.height;
+  const density = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(width * density);
+  canvas.height = Math.round(height * density);
   const params = new URLSearchParams(location.search);
   const requestedMode = params.get('signal');
   let mode = Object.hasOwn(descriptions, requestedMode) ? requestedMode : 'orbit';
@@ -83,15 +90,11 @@ if (context) {
     ];
   }
 
-  function drawSignal() {
-    signal.querySelector('.home-phase-value').textContent = phaseInput.value + '°';
-    shareField.hidden = true;
-    shareMessage.textContent = '';
-    const width = canvas.width;
-    const height = canvas.height;
+  // Render the same vector curves on screen and at print resolution.
+  function drawSignal(context) {
     const phase = Number(phaseInput.value) * Math.PI / 180;
-    context.clearRect(0, 0, width, height);
     context.save();
+    context.scale(context.canvas.width / width, context.canvas.height / height);
     context.translate(width / 2, height / 2);
 
     const ink = context.createLinearGradient(-230, -90, 230, 90);
@@ -117,21 +120,112 @@ if (context) {
       context.stroke();
     }
     context.restore();
-    canvas.setAttribute('aria-label', descriptions[mode]);
   }
+
+  function updateSignal() {
+    phaseValue.textContent = phaseInput.value + '°';
+    shareField.hidden = true;
+    shareMessage.textContent = '';
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    drawSignal(context);
+  }
+
+  let frame = null;
+  let lastStep;
+  function animate(now) {
+    // Advance one degree per step. Ignore long gaps while a tab is inactive.
+    const elapsed = Math.min(now - lastStep, 100);
+    const steps = Math.floor(elapsed / 40);
+    if (steps > 0) {
+      phaseInput.value = (Number(phaseInput.value) + steps) % 360;
+      lastStep = now - elapsed % 40;
+      updateSignal();
+    }
+    frame = requestAnimationFrame(animate);
+  }
+
+  function setPlaying(playing) {
+    if (frame !== null) cancelAnimationFrame(frame);
+    frame = null;
+    playButton.textContent = playing ? 'Pause' : 'Play';
+    playButton.classList.toggle('is-playing', playing);
+    if (playing) {
+      lastStep = performance.now();
+      frame = requestAnimationFrame(animate);
+    }
+  }
+
+  playButton.addEventListener('click', () => setPlaying(frame === null));
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting && frame !== null) setPlaying(false);
+    });
+    observer.observe(signal);
+  }
+
+  share.querySelector('[data-save-sketch]').addEventListener('click', () => {
+    setPlaying(false);
+    const image = document.createElement('canvas');
+    const scale = 4;
+    image.width = width * scale;
+    image.height = height * scale;
+    const output = image.getContext('2d');
+    if (!output) {
+      shareMessage.textContent = 'Could not save this image.';
+      return;
+    }
+    // The display's grid and glow live in CSS, so paint them into the PNG.
+    output.save();
+    output.scale(scale, scale);
+    output.translate(width / 2, height / 2);
+    output.save();
+    output.scale(1, height / width);
+    const glow = output.createRadialGradient(0, 0, 0, 0, 0, width / 2);
+    glow.addColorStop(0, '#17354b');
+    glow.addColorStop(1, '#080f1c');
+    output.fillStyle = glow;
+    output.fillRect(-width / 2, -width / 2, width, width);
+    output.restore();
+    output.fillStyle = '#24475f44';
+    const grid = 24;
+    for (let x = grid / 2; x < width / 2; x += grid) {
+      output.fillRect(x, -height / 2, 1, height);
+      output.fillRect(-x, -height / 2, 1, height);
+    }
+    for (let y = grid / 2; y < height / 2; y += grid) {
+      output.fillRect(-width / 2, y, width, 1);
+      output.fillRect(-width / 2, -y, width, 1);
+    }
+    output.restore();
+    drawSignal(output);
+    const name = 'signal-' + mode + '-' + phaseInput.value + '.png';
+    image.toBlob(blob => {
+      if (!blob) {
+        shareMessage.textContent = 'Could not save this image.';
+        return;
+      }
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    });
+  });
 
   function selectMode(next) {
     mode = next;
+    canvas.setAttribute('aria-label', descriptions[mode]);
     for (const option of controls.querySelectorAll('[data-signal]')) {
       option.setAttribute('aria-pressed', String(option.dataset.signal === mode));
     }
-    drawSignal();
+    updateSignal();
   }
   controls.addEventListener('click', event => {
     const button = event.target.closest('[data-signal]');
     if (button) selectMode(button.dataset.signal);
   });
-  share.querySelector('button').addEventListener('click', async () => {
+  share.querySelector('[data-copy-sketch]').addEventListener('click', async () => {
+    setPlaying(false);
     const url = new URL(location.pathname, location.origin);
     url.searchParams.set('signal', mode);
     url.searchParams.set('phase', phaseInput.value);
@@ -147,7 +241,10 @@ if (context) {
       shareMessage.textContent = 'Select and copy this link.';
     }
   });
-  phaseInput.addEventListener('input', drawSignal);
+  phaseInput.addEventListener('input', () => {
+    setPlaying(false);
+    updateSignal();
+  });
   phaseInput.addEventListener('change', event => event.stopPropagation());
   selectMode(mode);
   controls.hidden = false;
@@ -175,6 +272,16 @@ for (const selector of [
 }
 tools.hidden = false;
 
+// The navigation and tools use the same space on small screens.
+const navigation = tools.closest('nav');
+const menuToggle = navigation.querySelector('.navbar-toggler');
+tools.addEventListener('toggle', () => {
+  if (tools.open && menuToggle.getAttribute('aria-expanded') === 'true') menuToggle.click();
+});
+navigation.addEventListener('focusin', event => {
+  if (tools.open && !tools.contains(event.target)) tools.open = false;
+});
+
 tools.addEventListener('keydown', event => {
   if (event.key === 'Escape' && tools.open) {
     tools.open = false;
@@ -201,9 +308,4 @@ installButton.addEventListener('click', async () => {
   installPrompt = null;
   installButton.hidden = true;
   await prompt.prompt();
-});
-
-// Keep the Pages menu open while its native directory disclosure is toggled.
-document.querySelector('.home-page-directory summary').addEventListener('click', event => {
-  event.stopPropagation();
 });

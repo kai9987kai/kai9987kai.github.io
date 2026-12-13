@@ -561,6 +561,17 @@ if (typeof SharedArrayBuffer !== 'undefined' && typeof Atomics !== 'undefined') 
             left: 20px;
         }
 
+        #graphicsSettingsPopup .popup-content {
+            height: auto;
+            color: #172a3a;
+        }
+
+        body.rgb-scroll:not(.high-contrast),
+        body.rgb-scroll:not(.high-contrast) .rgb-scroll-target {
+            background-color: var(--scroll-background) !important;
+            color: var(--scroll-ink) !important;
+        }
+
         /* Styles for medium resolution and textures */
         .medium-res {
             font-size: 14px;
@@ -570,9 +581,13 @@ if (typeof SharedArrayBuffer !== 'undefined' && typeof Atomics !== 'undefined') 
             filter: blur(1px);
         }
 
-        /* Styles to remove CSS for low setting */
+        /* Reduce effects without resetting hidden elements or form controls. */
         .low-setting * {
-            all: unset;
+            animation: none !important;
+            transition: none !important;
+            box-shadow: none !important;
+            text-shadow: none !important;
+            filter: none !important;
         }
     </style>
 </head>
@@ -599,6 +614,7 @@ if (typeof SharedArrayBuffer !== 'undefined' && typeof Atomics !== 'undefined') 
                 <option value="low">Low</option>
             </select>
 
+            <label><input type="checkbox" id="rgb-scroll"> RGB colors on scroll</label>
             <button type="button" onclick="applyGraphicsSettings()">Apply</button>
         </form>
     </div>
@@ -770,15 +786,15 @@ document.addEventListener('DOMContentLoaded', function() {
         var resolution = document.getElementById("resolution").value;
         var textures = document.getElementById("textures").value;
 
-        // Reset classes
-        document.body.className = '';
+        document.body.classList.remove('medium-res', 'medium-texture', 'low-setting');
+        setScrollColors(document.getElementById('rgb-scroll').checked);
 
         // Apply medium settings
         if (resolution === 'medium' || textures === 'medium') {
             document.body.classList.add('medium-res', 'medium-texture');
         }
 
-        // Apply low setting (text-only)
+        // Apply low graphics effects
         if (resolution === 'low' || textures === 'low') {
             document.body.classList.add('low-setting');
         }
@@ -1385,21 +1401,31 @@ if ('Notification' in window) Notification.requestPermission().then(function(per
 
 
   <script>
-    let scrollPos = 0;
-    let colors = ['red', 'green', 'blue'];
-    let elements = document.querySelectorAll('*');
+    // Keep the effect on the original widgets, leaving its own controls readable.
+    const scrollTargets = document.querySelectorAll('body :not(script, style, meta, link, #graphicsSettingsPopup, #graphicsSettingsPopup *)');
+    const scrollColors = ['red', 'green', 'blue'];
+    let previousScroll = 0;
 
-    window.addEventListener('scroll', () => {
-      let newScrollPos = window.scrollY;
-      let colorIndex = (scrollPos + newScrollPos) % colors.length;
+    function paintScrollColors() {
+      const current = Math.max(0, Math.round(window.scrollY));
+      const index = (previousScroll + current) % scrollColors.length;
+      document.body.style.setProperty('--scroll-background', scrollColors[index]);
+      document.body.style.setProperty('--scroll-ink', scrollColors[(index + 1) % scrollColors.length]);
+      previousScroll = current;
+    }
 
-      elements.forEach(element => {
-        element.style.backgroundColor = colors[colorIndex];
-        element.style.color = colors[(colorIndex + 1) % colors.length];
-      });
-
-      scrollPos = newScrollPos;
-    });
+    function setScrollColors(enabled) {
+      document.body.classList.toggle('rgb-scroll', enabled);
+      scrollTargets.forEach(element => element.classList.toggle('rgb-scroll-target', enabled));
+      if (enabled) {
+        paintScrollColors();
+        window.addEventListener('scroll', paintScrollColors, { passive: true });
+      } else {
+        window.removeEventListener('scroll', paintScrollColors);
+        document.body.style.removeProperty('--scroll-background');
+        document.body.style.removeProperty('--scroll-ink');
+      }
+    }
   </script>
 </body>
 </html>
@@ -1879,43 +1905,6 @@ function topFunction() {
          <div class="hamburger-icon"></div>
          </button>
          <link rel="stylesheet" href="Search.css">
-         <style>
-            #search-form {
-            width: 0;
-            transition: width 0.5s ease-in-out;
-            overflow: hidden; /* hide the search input when it's collapsed */
-            }
-            #search-form.expanded {
-            width: 300px;
-            height: 250px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            margin-bottom: 20px;
-            }
-            button#icon {
-            font-size: 24px;
-            color: white;
-            background-color: grey;
-            border: none;
-            border-radius: 50%;
-            width: 48px;
-            height: 48px;
-            cursor: pointer;
-            }
-            button#icon:hover {                                                    
-            background-color: darkblue;
-            }
-            button#icon:active {
-            background-color: lightblue;
-            }
-                                                    
-         </style>
-<form id="search-form" role="search" style="margin-top: -100px; margin-left: 250px; position: absolute; z-index: 2;">
-    <input type="text" inputmode="search" enterkeyhint="search" id="search-input" placeholder="Search projects and pages" aria-label="Search the site">
-    <button id="search-form1" type="submit">Go</button>
-</form>
-<div id="search-results"></div>
 <html>
 <head>
   <link href="https://fonts.googleapis.com/css?family=Roboto" rel="stylesheet" type="text/css">
@@ -1984,15 +1973,54 @@ function topFunction() {
   </style>
   </head>
   
-<button id="icon" type="button" aria-label="Search the site" aria-controls="search-form search-results" aria-expanded="false">🔍</button>
+<button id="icon" type="button" aria-label="Search the site" aria-keyshortcuts="/" aria-controls="search-form search-results" aria-expanded="false">
+  <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+    <circle cx="10.5" cy="10.5" r="7"></circle><path d="M16 16l5 5"></path>
+  </svg>
+  <span>Search</span><kbd>/</kbd>
+</button>
+<div class="home-search-panel" hidden>
+  <form id="search-form" role="search">
+    <input type="text" inputmode="search" enterkeyhint="search" id="search-input" placeholder="Search projects and pages" aria-label="Search the site" aria-controls="search-results" autocomplete="off">
+    <button id="search-form1" type="submit">Go</button>
+  </form>
+  <div class="home-search-scopes" role="group" aria-label="Search in">
+    <button type="button" data-scope="all" aria-pressed="true">All</button>
+    <button type="button" data-scope="local" aria-pressed="false">Site pages</button>
+    <button type="button" data-scope="external" aria-pressed="false">External</button>
+  </div>
+  <div id="search-results">
+    <p role="status"></p>
+    <ul aria-label="Search results"></ul>
+  </div>
+</div>
 
+      <details id="home-tools" hidden>
+        <summary aria-label="Site tools" title="Site tools">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>
+          </svg>
+          <span>Site tools</span>
+        </summary>
+        <div class="home-tools-panel">
+          <button type="button" id="home-install" hidden>Install Digital Lab</button>
+          <div class="home-rtc">
+            <button type="button" id="home-rtc-check" aria-describedby="home-rtc-status">Test WebRTC</button>
+            <span id="home-rtc-status" role="status">Send a test message between two peers on this device.</span>
+          </div>
+        </div>
+      </details>
 <script src="https://js.linkz.ai/?key=63d05d33aa99bc94ae7e4ae0"></script>
 
 
 <ul class="nav-dropdown collapse pull-xs-right navbar-toggleable-sm nav navbar-nav" id="exCollapsingNavbar"><li class="nav-item"><a class="nav-link link" href="kai9987kai@gmail.com"></a></li><li class="nav-item dropdown open"><a class="nav-link link dropdown-toggle text-box1" data-toggle="dropdown-submenu" href="https://kai9987kai.co.uk/" aria-expanded="true">Pages</a><div class="dropdown-menu home-pages-menu">
 <details class="home-page-directory">
   <summary>All HTML pages (273)</summary>
-  <ul aria-label="All HTML pages">
+  <div class="home-directory-filter" hidden>
+    <input type="search" placeholder="Filter pages" aria-label="Filter pages" aria-controls="home-page-list" autocomplete="off">
+    <span role="status"></span>
+  </div>
+  <ul id="home-page-list" aria-label="All HTML pages">
   <li><a href="22.html">22.html</a></li>
   <li><a href="3dhybridv4.html">3dhybridv4.html</a></li>
   <li><a href="3dhybridv5.html">3dhybridv5.html</a></li>
@@ -2268,7 +2296,7 @@ function topFunction() {
   <li><a href="YoutubeChannels.html">YoutubeChannels.html</a></li>
   </ul>
 </details>
-<a class="dropdown-item" href="https://kai9987kai.co.uk/Christmas/COUNTDOWN.html">Christmas countdown&nbsp;<br><a class="dropdown-item" href="https://kai9987kai.co.uk/BU/Biggest%20Unicode.html">Biggest Unicode&nbsp;<br><a class="dropdown-item" href="https://kai9987kai.co.uk/Medieval-Dining-Hall--Project.html">Medieval Dining Hall Project&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/YoutubeChannels.html">My YouTube Channels;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/News%20Page%20April.html">News April 2022&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/Mega%20sad%20kipper%20page.html">Mega Sad Kipper&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/Tkinter%20examples.html">Tkinter Examples&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/Minecraft%20maps/">Minecraft Maps&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/amazon-affiliate">Amazon Affiliate<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/AutoClicker.html">Auto Clicker&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/catmonk/index.html">Cat or Monkey AI&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/email%20bomber/email%20bomber.html">Email Bomber&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/3d%20quote.html">Quote 3d model&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/Project%20Data/PROJECT%201X4G.html">Project 1X4G&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/sitemaps/sitemap.html">Sitemap&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/SWN/StarWarsNuggets.html">Star Wars Nuggets&nbsp;<br></div></li><li class="nav-item dropdown"><a class="nav-link link dropdown-toggle text-box1" data-toggle="dropdown-submenu" href="https://mobirise.com/" aria-expanded="false">Links</a><div class="dropdown-menu"><a class="dropdown-item" href="https://www.artstation.com/kai9987kai">ArtStation</a><a class="dropdown-item" href="https://pip21002558.wixsite.com/medieval-weapons-mus">Museum project</a><a class="dropdown-item" href="https://www.instagram.com/kipper_the_dipper/">Instagram</a><a class="dropdown-item" href="https://twitter.com/kai9987kai12">Twitter</a><a class="dropdown-item" href="https://github.com/kai9987kai">Github Page</a></li><li class="nav-item nav-btn"><a class="nav-link btn btn-danger-outline btn-danger" href="mailto:kai9987kai@gmail.com">Contact Us</a></li></ul>         </div >
+<a class="dropdown-item" href="https://kai9987kai.co.uk/Christmas/COUNTDOWN.html">Christmas countdown&nbsp;<br><a class="dropdown-item" href="https://kai9987kai.co.uk/BU/Biggest%20Unicode.html">Biggest Unicode&nbsp;<br><a class="dropdown-item" href="https://kai9987kai.co.uk/Medieval-Dining-Hall--Project.html">Medieval Dining Hall Project&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/YoutubeChannels.html">My YouTube Channels;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/News%20Page%20April.html">News April 2022&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/Mega%20sad%20kipper%20page.html">Mega Sad Kipper&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/Tkinter%20examples.html">Tkinter Examples&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/Minecraft%20maps/">Minecraft Maps&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/amazon-affiliate.html">Amazon Affiliate<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/AutoClicker.html">Auto Clicker&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/catmonk/index.html">Cat or Monkey AI&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/email%20bomber/email%20bomber.html">Email Bomber&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/3dquote.html">Quote 3d model&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/Project%20Data/PROJECT%201X4G.html">Project 1X4G&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/sitemaps/sitemap.html">Sitemap&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/SWN/StarWarsNuggets.html">Star Wars Nuggets&nbsp;<br></div></li><li class="nav-item dropdown"><a class="nav-link link dropdown-toggle text-box1" data-toggle="dropdown-submenu" href="https://mobirise.com/" aria-expanded="false">Links</a><div class="dropdown-menu"><a class="dropdown-item" href="https://www.artstation.com/kai9987kai">ArtStation</a><a class="dropdown-item" href="https://pip21002558.wixsite.com/medieval-weapons-mus">Museum project</a><a class="dropdown-item" href="https://www.instagram.com/kipper_the_dipper/">Instagram</a><a class="dropdown-item" href="https://twitter.com/kai9987kai12">Twitter</a><a class="dropdown-item" href="https://github.com/kai9987kai">Github Page</a></li><li class="nav-item nav-btn"><a class="nav-link btn btn-danger-outline btn-danger" href="mailto:kai9987kai@gmail.com">Contact Us</a></li></ul>         </div >
          <div id="g_id_onload"
      data-client_id="827788154228-c6i54h66ssjind1k4ji7a0m3cdvqsmli.apps.googleusercontent.com"
      data-context="signin"
@@ -2324,7 +2352,15 @@ function topFunction() {
                 <label class="home-phase">Phase <input type="range" min="0" max="360" value="35" aria-label="Signal phase"><span class="home-phase-value" aria-hidden="true">35°</span></label>
               </div>
               <div class="home-signal-share" hidden>
-                <button type="button" class="home-note" data-copy-sketch>Copy sketch link</button>
+                <button type="button" data-play-sketch>Play</button>
+                <button type="button" data-copy-sketch>
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"/></svg>
+                  Copy sketch link
+                </button>
+                <button type="button" data-save-sketch>
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+                  Save PNG
+                </button>
                 <span aria-live="polite"></span>
                 <input type="url" aria-label="Sketch link" readonly hidden>
               </div>
@@ -2422,16 +2458,6 @@ function topFunction() {
           </section>
         </div>
       </main>
-      <details id="home-tools" hidden>
-        <summary>Site tools</summary>
-        <div class="home-tools-panel">
-          <button type="button" id="home-install" hidden>Install Digital Lab</button>
-          <div class="home-rtc">
-            <button type="button" id="home-rtc-check" aria-describedby="home-rtc-status">Test WebRTC</button>
-            <span id="home-rtc-status" role="status">Send a test message between two peers on this device.</span>
-          </div>
-        </div>
-      </details>
       <section class="mbr-section mbr-section__container mbr-after-navbar mbr-section__container--isolated" id="header3-9" data-rv-view="29" tabindex="-1">
          <div class="container" style="left: 0px; top: 0px">
             <div class="row">
@@ -2532,23 +2558,51 @@ window.addEventListener('scroll', function() {
 
 
 <button style="position: relative; left: 10%;" class="btn item-btn btn-primary display-4"
- id="toggle-btn">More about me</button>
+ id="toggle-btn" type="button" aria-controls="text-div" aria-expanded="false">More about me</button>
 
+<style>
+  #text-div {
+    box-sizing: border-box;
+    position: fixed;
+    left: max(1rem, 10vw - 10rem);
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 9999;
+    width: min(22rem, 100vw - 2rem);
+    max-height: 80vh;
+    overflow: auto;
+    padding: 1.25rem;
+    border: 2px solid #80f3dc;
+    border-radius: 25px;
+    background: #101d2a;
+    color: #eef7ff;
+    font-family: "Comic Sans MS", cursive, sans-serif;
+  }
+  #text-div[hidden] { display: none; }
+  #text-div button { display: block; margin: 1rem auto 0; }
+</style>
+<div id="text-div" role="region" aria-labelledby="toggle-btn" hidden>
+  Studied at: <br> -Eastleigh college <br> -The Henry Beaufort school <br>
+  Studying: <br> -Level 3 Digital Media and technology <br> - Achieved a Grade 6 in GCSE computing.
+  <button type="button" aria-label="Close about me">Close</button>
+</div>
 <script>
 document.addEventListener("DOMContentLoaded", function() {
-  var anchorToTheLeftMiddleCenter = document.createElement('div');
-  anchorToTheLeftMiddleCenter.innerHTML = '<div style="border:2px solid black; display: none; border-radius:25px; padding:20px; position:fixed; left:10%; top:50%; transform:translate(-50%, -50%); font-family: "Comic Sans MS", cursive, sans-serif; z-index: 9999;" id="text-div">Studied at: <br> -Eastleigh college <br> -The Henry Beaufort school <br> Studying: <br> -Level 3 Digital Media and technology <br> - Achieved a Grade 6 in GCSE computing.</div>';
-  document.body.appendChild(anchorToTheLeftMiddleCenter);
-  
-  var toggleBtn = document.getElementById("toggle-btn");
-  var textDiv = document.getElementById("text-div");
-  
-  toggleBtn.addEventListener("click", function() {
-    if (textDiv.style.display === "none") {
-      textDiv.style.display = "block";
-    } else {
-      textDiv.style.display = "none";
-    }
+  const toggleBtn = document.getElementById('toggle-btn');
+  const textDiv = document.getElementById('text-div');
+  const closeBtn = textDiv.querySelector('button');
+  document.body.append(textDiv);
+
+  function setAboutOpen(open) {
+    textDiv.hidden = !open;
+    toggleBtn.setAttribute('aria-expanded', String(open));
+    (open ? closeBtn : toggleBtn).focus({ preventScroll: true });
+  }
+
+  toggleBtn.addEventListener('click', () => setAboutOpen(textDiv.hidden));
+  closeBtn.addEventListener('click', () => setAboutOpen(false));
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !textDiv.hidden) setAboutOpen(false);
   });
 });
 </script>
