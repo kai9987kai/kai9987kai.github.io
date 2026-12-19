@@ -36,6 +36,7 @@
     }
     </script>
     <link rel="manifest" href="/manifest.json">
+    <link rel="preload" as="style" href="assets/home-lab.css">
     <script type="module" src="assets/home-search.js"></script>
     <script src="jquery.js"></script>
 </head>
@@ -108,6 +109,7 @@
 </head>
 <body>
 
+    <a class="home-skip" href="#home-lab">Skip to Digital Lab</a>
     <button class="webPluginToggleButton">▶ Web Plugins</button>
     <div class="webPluginPopup">
         <form class="webPluginForm">
@@ -127,12 +129,21 @@
         document.querySelector('.webPluginForm').addEventListener('submit', function(event) {
             event.preventDefault();
             var scriptContent = document.querySelector('.webPluginHtmlScriptInput').value;
-            localStorage.setItem('webPluginScripts', scriptContent);
+            try {
+                localStorage.setItem('webPluginScripts', scriptContent);
+            } catch {
+                // When storage is blocked, apply the plugin for this visit only.
+            }
             executeScript(scriptContent);
         });
 
         window.onload = function() {
-            var storedScript = localStorage.getItem('webPluginScripts');
+            var storedScript;
+            try {
+                storedScript = localStorage.getItem('webPluginScripts');
+            } catch {
+                return;
+            }
             if (storedScript) {
                 executeScript(storedScript);
             }
@@ -338,7 +349,7 @@
 
 <script>
   document.addEventListener('DOMContentLoaded', function() {
-    document.querySelectorAll('img').forEach(function(img) {
+    document.querySelectorAll('img:not(.home-project-art img)').forEach(function(img) {
       img.onclick = function() {
         openCustomPopup(this.src);
       };
@@ -623,8 +634,8 @@ if (typeof SharedArrayBuffer !== 'undefined' && typeof Atomics !== 'undefined') 
 document.addEventListener('DOMContentLoaded', function() {
     // Function to apply a backlit effect
     function applyBacklitEffect() {
-        // Select all images on the page
-        var images = document.querySelectorAll('img');
+        // Linked project thumbnails already have their own lighting.
+        var images = document.querySelectorAll('img:not(.home-project-art img)');
 
         // Iterate over each image
         images.forEach(function(img) {
@@ -849,7 +860,7 @@ window.onload = function() {
   (function() {
     // Function to automatically lazy-load images
     function autoLazyLoadImages() {
-      const images = document.querySelectorAll('img');
+      const images = document.querySelectorAll('img:not([loading=lazy])');
       images.forEach((img) => {
         const src = img.getAttribute('src');
         img.setAttribute('data-src', src);
@@ -1159,19 +1170,30 @@ window.addEventListener("keydown", function(event) {
     </div>
         <script>
         $(document).ready(function() {
-            // Check if the scroll position is saved in localStorage
-            if(localStorage.getItem('scrollPosition')) {
-                // Scroll to the saved position
-                $(window).scrollTop(localStorage.getItem('scrollPosition'));
-            } else {
-                // Otherwise, load from the top
-                $(window).scrollTop(0);
+            // A shared sketch or other deep link takes priority over the last visit.
+            try {
+                const position = localStorage.getItem('scrollPosition');
+                if (!location.hash) window.scrollTo(0, Number(position) || 0);
+            } catch {
+                return;
             }
 
-            // Whenever the user scrolls, save the scroll position in localStorage
-            $(window).scroll(function() {
-                localStorage.setItem('scrollPosition', $(window).scrollTop());
-            });
+            let timer;
+            function savePosition() {
+                clearTimeout(timer);
+                try {
+                    localStorage.setItem('scrollPosition', window.scrollY);
+                } catch {
+                    window.removeEventListener('scroll', queueSave);
+                    window.removeEventListener('pagehide', savePosition);
+                }
+            }
+            function queueSave() {
+                clearTimeout(timer);
+                timer = setTimeout(savePosition, 150);
+            }
+            window.addEventListener('scroll', queueSave, { passive: true });
+            window.addEventListener('pagehide', savePosition);
         });
     </script>
   <script>
@@ -1645,38 +1667,31 @@ if ('Notification' in window) Notification.requestPermission().then(function(per
   </body>
 </html>      
     <style>
-      .loading {
-        display: flex;
-        justify-content: center;
-        align-items: center;
-        height: 100vh;
-        background-color: lightgray;
+      #home-progress {
+        position: fixed;
+        inset: 0 0 auto;
+        z-index: 10000;
+        height: 2px;
+        pointer-events: none;
+        background: linear-gradient(90deg, transparent, #80f3dc, #7c9cff, transparent);
+        animation: home-loading 1.2s ease-in-out infinite;
       }
-
-      .loading::before {
-        content: "Loading";
-        font-size: 36px;
-        animation: loading 1s ease-in-out infinite;
+      @keyframes home-loading {
+        from { transform: translateX(-100%); }
+        to { transform: translateX(100%); }
       }
-
-      @keyframes loading {
-        0% {
-          transform: translateX(-100%);
-        }
-        100% {
-          transform: translateX(100%);
-        }
+      @media (prefers-reduced-motion: reduce) {
+        #home-progress { animation: none; }
       }
     </style>
   </head>
   <body>
-    <div class="loading">
-    </div>
+    <div class="loading" id="home-progress" hidden></div>
     <script>
-      setTimeout(function() {
-        document.querySelector(".loading").style.display = "none";
-      }, 1000);
-    </script>  
+      const homeProgress = document.getElementById('home-progress');
+      homeProgress.hidden = false;
+      document.addEventListener('DOMContentLoaded', () => { homeProgress.hidden = true; });
+    </script>
 <!-- Smartsupp Live Chat script -->
 <script type="text/javascript">
 var _smartsupp = _smartsupp || {};
@@ -1800,7 +1815,7 @@ window.smartsupp||(function(d) {
     </script>
    </head>
    <body>
-      <audio hidden autoplay loop>
+      <audio id="home-music" aria-label="Background music" hidden autoplay loop>
          <source src="lifelike-126735.mp3" type="audio/mpeg">
       </audio>
           <style>
@@ -1988,9 +2003,21 @@ function topFunction() {
     <button type="button" data-scope="all" aria-pressed="true">All</button>
     <button type="button" data-scope="local" aria-pressed="false">Site pages</button>
     <button type="button" data-scope="external" aria-pressed="false">External</button>
+    <button type="button" data-scope="saved" aria-pressed="false">Saved</button>
   </div>
+  <template id="home-bookmark">
+    <button class="home-bookmark" type="button" aria-pressed="false">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+        <path d="M5 4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17l-7-4-7 4z"/>
+      </svg>
+    </button>
+  </template>
   <div id="search-results">
-    <p role="status"></p>
+    <div class="home-result-summary">
+      <p role="status"></p>
+      <button type="button" data-export-links hidden></button>
+    </div>
+    <button type="button" data-suggestion hidden></button>
     <ul aria-label="Search results"></ul>
   </div>
 </div>
@@ -2326,12 +2353,13 @@ function topFunction() {
       </section>
       <link rel="stylesheet" href="assets/home-lab.css">
       <script type="module" src="assets/home-lab.js"></script>
+      <script type="module" src="assets/home-signal.js"></script>
       <script type="module" src="assets/home-rtc.js"></script>
-      <main id="home-lab">
+      <main id="home-lab" tabindex="-1">
         <div class="home-frame">
           <section class="home-intro" aria-labelledby="home-title">
             <div class="home-intro-copy">
-              <p class="home-eyebrow"><span></span>Kai Piper / kai9987kai</p>
+              <p class="home-eyebrow"><span></span>Kai Piper <b aria-hidden="true">/</b> kai9987kai</p>
               <h1 id="home-title">Digital <em>Lab.</em></h1>
               <p class="home-lede">A playground for simulations, local-first software, and interactive 3D.</p>
               <p class="home-intro-detail">I build things to see how they work, then put them on the web so you can try them too.</p>
@@ -2339,20 +2367,72 @@ function topFunction() {
                 <a class="home-primary" href="#home-work">Explore projects <span aria-hidden="true">↓</span></a>
                 <a class="home-secondary" href="#header3-9">Original homepage <span aria-hidden="true">↓</span></a>
               </div>
-              <button class="home-note" id="home-welcome-link" type="button" data-welcome hidden>Read the welcome note</button>
+              <div class="home-links">
+                <button class="home-note" id="home-welcome-link" type="button" data-welcome hidden>
+                  <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+                    <path d="M3 4h6l3 2 3-2h6v15h-6l-3 2-3-2H3zM12 6v15"/>
+                  </svg>
+                  Read the welcome note
+                </button>
+                <button type="button" class="home-note" data-surprise aria-haspopup="dialog" hidden>
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 6h2c5 0 9 12 14 12h2m-3-3 3 3-3 3M3 18h2c2 0 3-1 5-3m4-6c2-2 3-3 5-3h2m-3-3 3 3-3 3"/>
+                  </svg>
+                  Surprise me
+                </button>
+              </div>
             </div>
             <figure class="home-signal" id="signal-sketch">
-              <figcaption><span>Signal sketch</span><span class="home-live"><i></i>Interactive</span></figcaption>
+              <figcaption>
+                <span class="home-signal-title">
+                  <svg width="23" height="20" aria-hidden="true" viewBox="0 0 24 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+                    <path d="M1 10h5l3-8 5 16 3-8h6"/>
+                  </svg>
+                  Signal sketch
+                </span>
+                <span class="home-live" hidden><i></i>Interactive</span>
+                <button type="button" data-expand-sketch aria-label="Expand sketch studio" aria-haspopup="dialog" title="Expand sketch studio" hidden>
+                  <span>Studio</span>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/>
+                  </svg>
+                </button>
+              </figcaption>
               <div class="home-signal-display">
                 <canvas width="560" height="336" role="img" aria-label="A cyan orbital pattern drawn from overlapping waves"></canvas>
+                <div class="home-signal-overlay" hidden>
+                  <span aria-hidden="true">↔ Drag to shift phase</span>
+                  <div role="group" aria-label="Sketch colors">
+                    <button type="button" data-palette="aurora" aria-label="Aurora" title="Aurora" aria-pressed="true"></button>
+                    <button type="button" data-palette="iris" aria-label="Iris" title="Iris" aria-pressed="false"></button>
+                    <button type="button" data-palette="ember" aria-label="Ember" title="Ember" aria-pressed="false"></button>
+                  </div>
+                </div>
               </div>
               <div class="home-signal-controls" hidden>
                 <div class="home-signal-modes" role="group" aria-label="Signal pattern">
                   <button type="button" data-signal="orbit" aria-pressed="true">Orbit</button>
                   <button type="button" data-signal="wave" aria-pressed="false">Wave</button>
                   <button type="button" data-signal="bloom" aria-pressed="false">Bloom</button>
+                  <button type="button" data-signal="knot" aria-pressed="false">Knot</button>
                 </div>
                 <label class="home-phase">Phase <input type="range" min="0" max="360" value="35" aria-label="Signal phase"><span class="home-phase-value" aria-hidden="true">35°</span></label>
+              </div>
+              <div class="home-signal-settings" hidden>
+                <label>Layers <input type="range" min="8" max="60" value="26" data-layers><span aria-hidden="true">26</span></label>
+                <label>Twist <input type="range" min="-180" max="180" value="0" data-twist><span aria-hidden="true">0°</span></label>
+                <label>Speed <input type="range" min="0.25" max="2" step="0.25" value="1" data-speed><span aria-hidden="true">1×</span></label>
+                <div class="home-sketch-edits">
+                  <button type="button" data-remix>
+                    <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" fill="none">
+                      <path d="M9 4Q10 13 17 13Q10 14 9 22Q8 14 1 13Q8 12 9 4ZM18 1V9M14 5H22M19 16V22M16 19H22"/>
+                    </svg>
+                    Remix
+                  </button>
+                  <button type="button" data-undo aria-keyshortcuts="Control+z Meta+z" disabled>Undo</button>
+                  <button type="button" data-redo aria-keyshortcuts="Control+Shift+z Meta+Shift+z" disabled>Redo</button>
+                  <button type="button" data-reset-sketch>Reset sketch</button>
+                </div>
               </div>
               <div class="home-signal-share" hidden>
                 <button type="button" data-play-sketch>Play</button>
@@ -2360,6 +2440,7 @@ function topFunction() {
                   <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"/></svg>
                   Copy sketch link
                 </button>
+                <button type="button" data-vector-sketch title="Save with a transparent background" hidden>Save SVG</button>
                 <button type="button" data-save-sketch>
                   <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
                   Save PNG
@@ -2371,7 +2452,19 @@ function topFunction() {
             </figure>
           </section>
 
+          <dialog id="sketch-studio" aria-label="Signal sketch studio"></dialog>
           <aside class="home-ai" aria-labelledby="home-ai-title">
+            <svg class="home-chat-art" aria-hidden="true" width="72" height="72" viewBox="-38 -38 76 76" fill="none" stroke-width="1.5">
+              <defs>
+                <linearGradient id="chat-ink" x2="1" y2="1">
+                  <stop stop-color="#7effd9"/><stop offset=".5" stop-color="#69caff"/><stop offset="1" stop-color="#9b88ff"/>
+                </linearGradient>
+                <ellipse id="chat-ring" rx="16" ry="32" stroke="url(#chat-ink)"/>
+              </defs>
+              <use href="#chat-ring"/><use href="#chat-ring" transform="rotate(30)"/><use href="#chat-ring" transform="rotate(60)"/>
+              <use href="#chat-ring" transform="rotate(90)"/><use href="#chat-ring" transform="rotate(120)"/><use href="#chat-ring" transform="rotate(150)"/>
+              <path fill="#adffed" d="M0-11Q2-2 11 0Q2 2 0 11Q-2 2-11 0Q-2-2 0-11"/>
+            </svg>
             <div>
               <h2 id="home-ai-title">Champion Chat</h2>
               <p>Try my chat experiment two ways. Search the published response metadata, or run the exported ONNX model on your device.</p>
@@ -2384,6 +2477,10 @@ function topFunction() {
           <section id="home-work" class="home-work" tabindex="-1" aria-labelledby="home-work-title">
             <div class="home-work-head">
               <h2 id="home-work-title">Explore the work</h2>
+              <button type="button" class="home-open-saved" hidden>
+                <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M5 3h14v18l-7-4-7 4z"/></svg>
+                Saved <span></span>
+              </button>
               <div class="home-filters" role="group" aria-label="Filter projects" hidden>
                 <button type="button" data-project-filter="all" aria-pressed="true">All</button>
                 <button type="button" data-project-filter="simulation" aria-pressed="false">Simulations</button>
@@ -2392,8 +2489,53 @@ function topFunction() {
               </div>
             </div>
             <p class="home-status" role="status"></p>
+            <template id="home-preview-button">
+              <button type="button" class="home-preview-button" aria-haspopup="dialog">
+                <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M2 12Q12-3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3"/>
+                </svg>
+                Preview
+              </button>
+            </template>
             <div class="home-projects">
-              <article class="home-project" data-project-category="simulation">
+              <article class="home-project" data-idea="Start with “midnight tide”. Change one word and compare the shapes the two phrases create."
+                data-project-category="3d">
+                <a href="QuantumDreamWeaver.html">
+                  <span class="home-project-art" aria-hidden="true">
+                    <img src="assets/images/home-dream-weaver.webp" alt="" loading="lazy" width="931" height="449">
+                  </span>
+                  <span class="home-project-type">Generative art</span>
+                  <h3>Quantum Dream Weaver</h3>
+                  <p>Turn a phrase into flowing ribbons, orbits, and luminous terrain.</p>
+                  <span class="home-project-link">Open Dream Weaver <span aria-hidden="true">→</span></span>
+                </a>
+              </article>
+              <article class="home-project" data-idea="Paint a radial pattern on one layer. Add a second layer for highlights, then export the result."
+                data-project-category="tools">
+                <a href="Creative%20Canvas%20Pro.html">
+                  <span class="home-project-art" aria-hidden="true">
+                    <img src="assets/images/home-creative-canvas.webp" alt="" loading="lazy" width="1200" height="800">
+                  </span>
+                  <span class="home-project-type">Creative tool</span>
+                  <h3>Creative Canvas Pro</h3>
+                  <p>Paint with radial brushes, build up layers, and export your artwork.</p>
+                  <span class="home-project-link">Open canvas <span aria-hidden="true">→</span></span>
+                </a>
+              </article>
+              <article class="home-project" data-idea="Build a running pose, then change the terrain and watch where the feet land."
+                data-project-category="simulation">
+                <a href="Evolution-Studio.html">
+                  <span class="home-project-art home-art-evolution" aria-hidden="true">
+                    <img src="assets/images/home-evolution-studio.webp" alt="" loading="lazy" width="658" height="358">
+                  </span>
+                  <span class="home-project-type">Motion simulation</span>
+                  <h3>Evolution Studio</h3>
+                  <p>Pose a stick figure, mix motion clips, and see how it moves over changing terrain.</p>
+                  <span class="home-project-link">Open studio <span aria-hidden="true">→</span></span>
+                </a>
+              </article>
+              <article class="home-project" data-idea="Follow one agent through the world. Compare the route it takes with a second agent’s path."
+                data-project-category="simulation">
                 <a href="DIAMOND-SIM-FLY/">
                   <span class="home-project-art home-art-diamond" aria-hidden="true">
                     <img src="assets/images/home-world-lab.webp" alt="" loading="lazy" width="304" height="95">
@@ -2404,7 +2546,8 @@ function topFunction() {
                   <span class="home-project-link">Open simulation <span aria-hidden="true">→</span></span>
                 </a>
               </article>
-              <article class="home-project" data-project-category="tools">
+              <article class="home-project" data-idea="Create a project for an idea you want to explore, then connect it to an experiment and a note."
+                data-project-category="tools">
                 <a href="nexus-local.html">
                   <span class="home-project-art home-art-nexus" aria-hidden="true"></span>
                   <span class="home-project-type">Local-first tool</span>
@@ -2413,16 +2556,20 @@ function topFunction() {
                   <span class="home-project-link">Open workspace <span aria-hidden="true">→</span></span>
                 </a>
               </article>
-              <article class="home-project" data-project-category="3d">
+              <article class="home-project" data-idea="Keep the shape fixed while you change its material. Look at how the highlights move as it turns."
+                data-project-category="3d">
                 <a href="threejslab.html">
-                  <span class="home-project-art home-art-geometry" aria-hidden="true"></span>
+                  <span class="home-project-art home-art-geometry" aria-hidden="true">
+                    <img src="assets/images/home-quantum-bloom.webp" alt="" loading="lazy" width="1032" height="592">
+                  </span>
                   <span class="home-project-type">Interactive 3D</span>
                   <h3>Quantum Bloom</h3>
                   <p>Play with geometry, materials, and movement in a real-time Three.js scene.</p>
                   <span class="home-project-link">Open geometry lab <span aria-hidden="true">→</span></span>
                 </a>
               </article>
-              <article class="home-project" data-project-category="simulation">
+              <article class="home-project" data-idea="Place an obstacle in the path of warm air. Move it slowly and watch the wake behind it."
+                data-project-category="simulation">
                 <a href="ThermalFlowLab.html">
                   <span class="home-project-art home-art-thermal" aria-hidden="true">
                     <img src="assets/images/home-thermal-flow.webp" alt="" loading="lazy" width="800" height="250">
@@ -2433,7 +2580,8 @@ function topFunction() {
                   <span class="home-project-link">Open simulation <span aria-hidden="true">→</span></span>
                 </a>
               </article>
-              <article class="home-project" data-project-category="tools">
+              <article class="home-project" data-idea="Type your name, compare two typefaces, then see how much the spacing changes the result."
+                data-project-category="tools">
                 <a href="FontLabOnline.html">
                   <span class="home-project-art home-art-font" aria-hidden="true">Aa</span>
                   <span class="home-project-type">Creative tool</span>
@@ -2442,7 +2590,8 @@ function topFunction() {
                   <span class="home-project-link">Open typography lab <span aria-hidden="true">→</span></span>
                 </a>
               </article>
-              <article class="home-project" data-project-category="3d">
+              <article class="home-project" data-idea="Trace the light from the chandeliers to the tables. Look for repeated details in the furniture."
+                data-project-category="3d">
                 <a href="Medieval-Dining-Hall--Project.html">
                   <span class="home-project-art home-art-hall" aria-hidden="true">
                     <img src="assets/images/kai-piper-gs2.jpg" alt="" loading="lazy" width="1600" height="900">
@@ -2459,6 +2608,31 @@ function topFunction() {
               <a href="projectlist.html">Full project directory <span aria-hidden="true">→</span></a>
             </div>
           </section>
+          <dialog id="home-gallery" aria-labelledby="gallery-title">
+            <div class="gallery-frame">
+              <div class="gallery-head">
+                <span class="gallery-index"></span>
+                <button type="button" class="gallery-close" aria-label="Close project preview" autofocus>×</button>
+              </div>
+              <div class="gallery-view">
+                <div class="gallery-image"></div>
+                <div class="gallery-info">
+                  <div aria-live="polite" aria-atomic="true">
+                    <span class="home-project-type"></span>
+                    <h2 id="gallery-title"></h2>
+                    <p class="gallery-description"></p>
+                    <p class="gallery-idea"><strong>Try this</strong><span></span></p>
+                  </div>
+                  <div class="home-actions"><a class="home-primary">Open project <span aria-hidden="true">→</span></a></div>
+                </div>
+              </div>
+              <div class="gallery-nav">
+                <button type="button" data-step="-1" aria-label="Previous project" aria-keyshortcuts="ArrowLeft">←</button>
+                <div class="gallery-strip" role="group" aria-label="Choose a project"></div>
+                <button type="button" data-step="1" aria-label="Next project" aria-keyshortcuts="ArrowRight">→</button>
+              </div>
+            </div>
+          </dialog>
         </div>
       </main>
       <section class="mbr-section mbr-section__container mbr-after-navbar mbr-section__container--isolated" id="header3-9" data-rv-view="29" tabindex="-1">
@@ -3819,6 +3993,7 @@ if (navigator.connection) {
 
     var legacyIndex = 0;
     headings.forEach(function(heading) {
+      if (heading.closest("#home-gallery")) return;
       if (heading.closest("#home-lab") && !heading.id) return;
       if (!heading.closest("#home-lab")) {
         var anchor = "custom_toc" + legacyIndex++;

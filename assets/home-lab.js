@@ -5,6 +5,7 @@ const lab = document.querySelector('#home-lab');
 lab.addEventListener('click', event => {
   if (event.target.closest('a[href^="#"]')) event.stopPropagation();
 });
+document.querySelector('.home-skip')?.addEventListener('click', event => event.stopPropagation());
 const welcome = document.querySelector('#myPopup');
 const welcomeButton = lab.querySelector('[data-welcome]');
 
@@ -38,219 +39,6 @@ filters.addEventListener('click', event => {
 });
 filters.hidden = false;
 
-const signal = lab.querySelector('.home-signal');
-const canvas = signal.querySelector('canvas');
-const context = canvas.getContext('2d');
-
-if (context) {
-  const controls = signal.querySelector('.home-signal-controls');
-  const phaseInput = controls.querySelector('input');
-  const descriptions = {
-    orbit: 'Cyan and blue loops intersect around a central orbit.',
-    wave: 'Cyan and blue waves overlap as they cross the grid.',
-    bloom: 'Cyan and blue curves radiate from the center like petals.',
-  };
-  const share = signal.querySelector('.home-signal-share');
-  const playButton = share.querySelector('[data-play-sketch]');
-  const shareField = share.querySelector('input');
-  const shareMessage = share.querySelector('[aria-live]');
-  const phaseValue = signal.querySelector('.home-phase-value');
-  const width = canvas.width;
-  const height = canvas.height;
-  const density = Math.min(2, window.devicePixelRatio || 1);
-  canvas.width = Math.round(width * density);
-  canvas.height = Math.round(height * density);
-  const params = new URLSearchParams(location.search);
-  const requestedMode = params.get('signal');
-  let mode = Object.hasOwn(descriptions, requestedMode) ? requestedMode : 'orbit';
-  const initialPhase = params.get('phase');
-  if (/^\d{1,3}$/.test(initialPhase) && Number(initialPhase) <= Number(phaseInput.max)) {
-    phaseInput.value = initialPhase;
-  }
-
-  function pointAt(time, layer, phase) {
-    const offset = layer / 26;
-    if (mode === 'wave') {
-      const envelope = Math.sin(time / 2);
-      return [
-        (time / Math.PI - 1) * 247,
-        (offset - 0.5) * 119 + Math.sin(time * 1.7 + phase + offset * 5) * envelope * 80,
-      ];
-    }
-    if (mode === 'bloom') {
-      const radius = 34 + 94 * Math.sin(time * 3 + phase + offset * 4) ** 2;
-      return [
-        Math.cos(time + offset) * radius * (1.05 + offset * 0.55),
-        Math.sin(time + offset) * radius,
-      ];
-    }
-    return [
-      Math.cos(time * 2 + phase) * (121 + offset * 60) + Math.sin(time * 3) * 48,
-      Math.sin(time * 3 + phase + offset * 2.1) * (72 + offset * 42) + Math.cos(time * 2) * 16,
-    ];
-  }
-
-  // Render the same vector curves on screen and at print resolution.
-  function drawSignal(context) {
-    const phase = Number(phaseInput.value) * Math.PI / 180;
-    context.save();
-    context.scale(context.canvas.width / width, context.canvas.height / height);
-    context.translate(width / 2, height / 2);
-
-    const ink = context.createLinearGradient(-230, -90, 230, 90);
-    ink.addColorStop(0, '#476ef5');
-    ink.addColorStop(0.45, '#6fffe0');
-    ink.addColorStop(0.72, '#46d5ff');
-    ink.addColorStop(1, '#9b8eff');
-    context.strokeStyle = ink;
-    context.lineWidth = 1.15;
-
-    for (let layer = 0; layer < 26; layer += 1) {
-      context.globalAlpha = 0.31 + 0.35 * (layer / 26);
-      context.beginPath();
-      for (let step = 0; step <= 256; step += 1) {
-        const time = step * Math.PI / 128;
-        const [x, y] = pointAt(time, layer, phase);
-        if (step === 0) {
-          context.moveTo(x, y);
-        } else {
-          context.lineTo(x, y);
-        }
-      }
-      context.stroke();
-    }
-    context.restore();
-  }
-
-  function updateSignal() {
-    phaseValue.textContent = phaseInput.value + '°';
-    shareField.hidden = true;
-    shareMessage.textContent = '';
-    context.clearRect(0, 0, canvas.width, canvas.height);
-    drawSignal(context);
-  }
-
-  let frame = null;
-  let lastStep;
-  function animate(now) {
-    // Advance one degree per step. Ignore long gaps while a tab is inactive.
-    const elapsed = Math.min(now - lastStep, 100);
-    const steps = Math.floor(elapsed / 40);
-    if (steps > 0) {
-      phaseInput.value = (Number(phaseInput.value) + steps) % 360;
-      lastStep = now - elapsed % 40;
-      updateSignal();
-    }
-    frame = requestAnimationFrame(animate);
-  }
-
-  function setPlaying(playing) {
-    if (frame !== null) cancelAnimationFrame(frame);
-    frame = null;
-    playButton.textContent = playing ? 'Pause' : 'Play';
-    playButton.classList.toggle('is-playing', playing);
-    if (playing) {
-      lastStep = performance.now();
-      frame = requestAnimationFrame(animate);
-    }
-  }
-
-  playButton.addEventListener('click', () => setPlaying(frame === null));
-  if ('IntersectionObserver' in window) {
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting && frame !== null) setPlaying(false);
-    });
-    observer.observe(signal);
-  }
-
-  share.querySelector('[data-save-sketch]').addEventListener('click', () => {
-    setPlaying(false);
-    const image = document.createElement('canvas');
-    const scale = 4;
-    image.width = width * scale;
-    image.height = height * scale;
-    const output = image.getContext('2d');
-    if (!output) {
-      shareMessage.textContent = 'Could not save this image.';
-      return;
-    }
-    // The display's grid and glow live in CSS, so paint them into the PNG.
-    output.save();
-    output.scale(scale, scale);
-    output.translate(width / 2, height / 2);
-    output.save();
-    output.scale(1, height / width);
-    const glow = output.createRadialGradient(0, 0, 0, 0, 0, width / 2);
-    glow.addColorStop(0, '#17354b');
-    glow.addColorStop(1, '#080f1c');
-    output.fillStyle = glow;
-    output.fillRect(-width / 2, -width / 2, width, width);
-    output.restore();
-    output.fillStyle = '#24475f44';
-    const grid = 24;
-    for (let x = grid / 2; x < width / 2; x += grid) {
-      output.fillRect(x, -height / 2, 1, height);
-      output.fillRect(-x, -height / 2, 1, height);
-    }
-    for (let y = grid / 2; y < height / 2; y += grid) {
-      output.fillRect(-width / 2, y, width, 1);
-      output.fillRect(-width / 2, -y, width, 1);
-    }
-    output.restore();
-    drawSignal(output);
-    const name = 'signal-' + mode + '-' + phaseInput.value + '.png';
-    image.toBlob(blob => {
-      if (!blob) {
-        shareMessage.textContent = 'Could not save this image.';
-        return;
-      }
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(blob);
-      link.download = name;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 10000);
-    });
-  });
-
-  function selectMode(next) {
-    mode = next;
-    canvas.setAttribute('aria-label', descriptions[mode]);
-    for (const option of controls.querySelectorAll('[data-signal]')) {
-      option.setAttribute('aria-pressed', String(option.dataset.signal === mode));
-    }
-    updateSignal();
-  }
-  controls.addEventListener('click', event => {
-    const button = event.target.closest('[data-signal]');
-    if (button) selectMode(button.dataset.signal);
-  });
-  share.querySelector('[data-copy-sketch]').addEventListener('click', async () => {
-    setPlaying(false);
-    const url = new URL(location.pathname, location.origin);
-    url.searchParams.set('signal', mode);
-    url.searchParams.set('phase', phaseInput.value);
-    url.hash = 'signal-sketch';
-    try {
-      await navigator.clipboard.writeText(url.href);
-      shareMessage.textContent = 'Link copied.';
-    } catch {
-      shareField.value = url.href;
-      shareField.hidden = false;
-      shareField.focus();
-      shareField.select();
-      shareMessage.textContent = 'Select and copy this link.';
-    }
-  });
-  phaseInput.addEventListener('input', () => {
-    setPlaying(false);
-    updateSignal();
-  });
-  phaseInput.addEventListener('change', event => event.stopPropagation());
-  selectMode(mode);
-  controls.hidden = false;
-  share.hidden = false;
-}
-
 // Keep the original controls and their listeners together in one disclosure.
 const tools = document.querySelector('#home-tools');
 const toolsPanel = tools.querySelector('.home-tools-panel');
@@ -270,6 +58,10 @@ for (const selector of [
   const control = document.querySelector(selector);
   if (control) toolsPanel.append(control);
 }
+const music = document.querySelector('#home-music');
+music.controls = true;
+music.hidden = false;
+toolsPanel.append(music);
 tools.hidden = false;
 
 // The navigation and tools use the same space on small screens.
@@ -309,3 +101,115 @@ installButton.addEventListener('click', async () => {
   installButton.hidden = true;
   await prompt.prompt();
 });
+
+// Keep the ordinary card links usable without dialogs, JS or a catalog request.
+const gallery = lab.querySelector('#home-gallery');
+if (typeof gallery?.showModal === 'function') {
+  const strip = gallery.querySelector('.gallery-strip');
+  const image = gallery.querySelector('.gallery-image');
+  const actions = gallery.querySelector('.home-actions');
+  const surprise = lab.querySelector('[data-surprise]');
+  const preview = lab.querySelector('#home-preview-button').content.firstElementChild;
+  let collection = [];
+  let current;
+
+  function returnBookmark() {
+    // Move the existing control so storage, accessible labels and cross-tab
+    // updates use exactly the same state as search and the project card.
+    const bookmark = actions.querySelector('.home-bookmark');
+    if (bookmark) current.append(bookmark);
+  }
+
+  function showProject(card) {
+    returnBookmark();
+    current = card;
+    const index = collection.indexOf(card);
+    gallery.querySelector('.gallery-index').textContent =
+      'Project ' + (index + 1) + ' / ' + collection.length;
+    gallery.querySelector('#gallery-title').textContent = card.querySelector('h3').textContent;
+    gallery.querySelector('.home-project-type').textContent = card.querySelector('.home-project-type').textContent;
+    gallery.querySelector('.gallery-description').textContent = card.querySelector('p').textContent;
+    gallery.querySelector('.gallery-idea span').textContent = card.dataset.idea;
+    image.replaceChildren(card.querySelector('.home-project-art').cloneNode(true));
+    actions.querySelector('a').href = card.querySelector('a').href;
+    const bookmark = card.querySelector('.home-bookmark');
+    if (bookmark) actions.append(bookmark);
+
+    for (const button of strip.children) {
+      button.setAttribute('aria-pressed', String(button === strip.children[index]));
+    }
+    if (gallery.open) centerThumbnail();
+  }
+
+  function centerThumbnail() {
+    const active = strip.querySelector('[aria-pressed="true"]');
+    strip.scrollLeft = active.offsetLeft - (strip.clientWidth - active.offsetWidth) / 2;
+  }
+
+  function openGallery(card, list) {
+    collection = list;
+    strip.replaceChildren(...list.map(project => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.title = project.querySelector('h3').textContent;
+      button.setAttribute('aria-label', button.title);
+      button.append(project.querySelector('.home-project-art').cloneNode(true));
+      button.addEventListener('click', () => showProject(project));
+      return button;
+    }));
+    showProject(card);
+    gallery.showModal();
+    centerThumbnail();
+  }
+
+  function step(delta) {
+    const index = (collection.indexOf(current) + delta + collection.length) % collection.length;
+    const focusStrip = strip.contains(document.activeElement);
+    const focusBookmark = document.activeElement.matches('.home-bookmark');
+    showProject(collection[index]);
+    if (focusStrip) strip.children[index].focus({ preventScroll: true });
+    if (focusBookmark) actions.querySelector('.home-bookmark')?.focus({ preventScroll: true });
+  }
+
+  for (const card of projects) {
+    const button = preview.cloneNode(true);
+    button.setAttribute('aria-label', 'Preview ' + card.querySelector('h3').textContent);
+    button.addEventListener('click', () => openGallery(card, projects.filter(item => !item.hidden)));
+    card.append(button);
+  }
+  surprise.hidden = false;
+  surprise.addEventListener('click', () => {
+    const choices = projects.filter(card => card !== current);
+    openGallery(choices[Math.floor(Math.random() * choices.length)], projects);
+  });
+  gallery.addEventListener('close', () => {
+    if (gallery.open) return;
+    returnBookmark();
+    strip.replaceChildren();
+    image.replaceChildren();
+    actions.querySelector('a').removeAttribute('href');
+  });
+  gallery.addEventListener('click', event => {
+    if (event.target === gallery || event.target.closest('.gallery-close')) gallery.close();
+    const button = event.target.closest('[data-step]');
+    if (button) step(Number(button.dataset.step));
+  });
+  gallery.addEventListener('keydown', event => {
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    event.preventDefault();
+    event.stopPropagation();
+    step(event.key === 'ArrowRight' ? 1 : -1);
+  });
+  let touch;
+  image.addEventListener('touchstart', event => {
+    touch = event.touches.length === 1 ? event.touches[0] : null;
+  }, { passive: true });
+  image.addEventListener('touchend', event => {
+    if (!touch) return;
+    const dx = event.changedTouches[0].clientX - touch.clientX;
+    const dy = event.changedTouches[0].clientY - touch.clientY;
+    if (Math.abs(dx) > Math.max(45, 2 * Math.abs(dy))) step(dx < 0 ? 1 : -1);
+    touch = null;
+  });
+}
