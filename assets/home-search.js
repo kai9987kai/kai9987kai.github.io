@@ -4,10 +4,17 @@ const input = form.querySelector('#search-input');
 const results = panel.querySelector('#search-results ul');
 const status = panel.querySelector('[role="status"]');
 const suggestion = panel.querySelector('[data-suggestion]');
+const retry = panel.querySelector('[data-retry-indexes]');
 const exportLinks = panel.querySelector('[data-export-links]');
+const copySearch = panel.querySelector('[data-copy-search]');
+const searchLink = panel.querySelector('.home-search-link');
+const topic = panel.querySelector('[data-search-topic]');
+const website = panel.querySelector('[data-search-site]');
 const scopes = panel.querySelectorAll('[data-scope]');
 const toggle = document.querySelector('#icon');
 const directory = document.querySelector('.home-page-directory');
+const directoryTopic = directory.querySelector('select');
+const topics = document.querySelector('#home-topics');
 const entries = new Map();
 const sources = new Set();
 const externalIndex = 'assets/external-pages.json';
@@ -109,7 +116,7 @@ function addEntry(target, title, detail, keywords = '', curated = false) {
   }
   // A project's own name takes priority over generic labels like "Repository".
   const subtitle = local ? detail || path.slice(1) : [detail, host].filter(Boolean).join(' · ');
-  entries.set(key, { key, href, title, compact: compact(title), subtitle, words, scope: local ? 'local' : 'external' });
+  entries.set(key, { key, href, title, host, compact: compact(title), subtitle, words, scope: local ? 'local' : 'external' });
 }
 
 for (const card of document.querySelectorAll('#home-work .home-project')) {
@@ -133,9 +140,42 @@ for (const link of document.querySelectorAll('.home-pages-menu > a')) {
 const pages = [...directory.querySelectorAll('li a')].map(link => {
   const target = destination(link.href);
   const title = pageName(target.path);
-  addEntry(target, title);
-  return { row: link.parentElement, words: (link.textContent + ' ' + title).toLowerCase() };
+  const { topic, alias = '' } = link.dataset;
+  addEntry(target, title, '', alias);
+  const entry = entries.get(target.key);
+  entry.topic = topic;
+  if (alias && !entry.art && alias !== entry.title) entry.subtitle = alias + ' · ' + entry.subtitle;
+  const words = [link.textContent, title, alias].join(' ').toLowerCase();
+  return { row: link.parentElement, words, topic };
 });
+
+// Derive both menus and the topic counts from the same HTML links. The two
+// chat modes and API reference remain under All site links.
+const browseAll = topics.querySelector('[data-browse=html]');
+browseAll.querySelector('span').textContent = pages.length;
+topic.options[1].textContent += ' (' + pages.length + ')';
+for (const button of topics.querySelectorAll('.topic-grid button')) {
+  const category = button.dataset.browse;
+  const label = button.querySelector('strong').textContent;
+  const count = pages.filter(page => page.topic === category).length;
+  button.querySelector('span').textContent = count + ' pages';
+  const option = new Option(label + ' (' + count + ')', category);
+  topic.add(option);
+  directoryTopic.add(option.cloneNode(true));
+}
+
+function updateWebsites() {
+  const counts = new Map();
+  for (const entry of entries.values()) {
+    if (entry.scope === 'external') counts.set(entry.host, (counts.get(entry.host) || 0) + 1);
+  }
+  const sites = [...counts].sort(([a, n], [b, m]) => m - n || a.localeCompare(b));
+  const previous = website.value;
+  if (previous && !counts.has(previous)) sites.push([previous, 0]);
+  website.replaceChildren(new Option('All websites', ''), ...sites.map(([host, n]) =>
+    new Option(host + ' (' + n + ')', host)));
+  website.value = previous;
+}
 
 function termsFor(value) {
   return value.toLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -211,6 +251,9 @@ function showMatches() {
   const matches = [];
   for (const entry of entries.values()) {
     if (scope === 'saved' ? !saved.has(entry.key) : scope !== 'all' && entry.scope !== scope) continue;
+    if (scope === 'local' && topic.value &&
+        (topic.value === 'html' ? !entry.topic : entry.topic !== topic.value)) continue;
+    if (scope === 'external' && website.value && entry.host !== website.value) continue;
     if (!terms.every(term => entry.words.includes(term)) &&
         !(key.length >= 4 && entry.compact.includes(key))) {
       if (!alternative && nearTitle(key, entry.compact)) alternative = entry.title;
@@ -228,6 +271,10 @@ function showMatches() {
     suggestion.textContent = 'Did you mean “' + alternative + '”?';
   }
   exportLinks.hidden = scope !== 'saved' || !matches.length;
+  retry.hidden = scope === 'local' || sources.has(externalIndex);
+  topic.hidden = scope !== 'local';
+  website.hidden = scope !== 'external' || website.options.length === 1;
+  copySearch.hidden = scope === 'saved' || (!phrase && scope === 'all') || input.value.length > 256;
   exportLinks.textContent = 'Export ' + matches.length + (matches.length === 1 ? ' link' : ' links');
   const empty = scope !== 'saved' ? 'No matches. Try Kai, Unicode, or Help.'
     : saved.size ? 'No saved matches. Try a different search.'
@@ -259,16 +306,21 @@ async function loadSource(path, read) {
   if (sources.has(path)) return;
   sources.add(path);
   if (path === externalIndex) externalStatus = 'Loading external links…';
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const response = await fetch(path);
+    const response = await fetch(path, { signal: controller.signal });
     if (!response.ok) throw new Error('Index unavailable');
     await read(response);
     if (path === externalIndex) externalStatus = '';
   } catch {
     // Reopening search retries only the unavailable sources.
     sources.delete(path);
-    if (path === externalIndex) externalStatus = 'External list unavailable. Reopen search to retry.';
+    if (path === externalIndex) externalStatus = 'External list unavailable.';
+  } finally {
+    clearTimeout(timeout);
   }
+  updateWebsites();
   showMatches();
 }
 
@@ -319,6 +371,7 @@ function setExpanded(open, restoreFocus = true) {
     }
   }
   panel.hidden = !open;
+  resetSearchLink();
   form.classList.toggle('expanded', open);
   toggle.setAttribute('aria-expanded', String(open));
   if (open) {
@@ -331,34 +384,45 @@ function setExpanded(open, restoreFocus = true) {
 }
 
 function search() {
+  resetSearchLink();
   results.scrollTop = 0;
   showMatches();
 }
 
 function selectScope(next) {
   scope = next;
+  topic.value = '';
+  website.value = '';
   for (const option of scopes) option.setAttribute('aria-pressed', String(option.dataset.scope === scope));
 }
 
 function openSearch(source = toggle) {
+  const fromTopic = topics.contains(opener);
   opener = source;
   if (source === savedShortcut) {
     input.value = '';
     selectScope('saved');
     results.scrollTop = 0;
-  } else if (scope === 'saved') {
+  } else if (scope === 'saved' || fromTopic) {
     selectScope('all');
   }
   setExpanded(true);
 }
 
 savedShortcut.addEventListener('click', () => openSearch(savedShortcut));
+retry.addEventListener('click', () => {
+  input.focus();
+  loadIndexes();
+  showMatches();
+});
 toggle.addEventListener('click', () => panel.hidden ? openSearch() : setExpanded(false));
 form.addEventListener('submit', event => {
   event.preventDefault();
   search();
 });
 input.addEventListener('input', search);
+topic.addEventListener('change', search);
+website.addEventListener('change', search);
 for (const button of scopes) {
   button.addEventListener('click', () => {
     selectScope(button.dataset.scope);
@@ -407,8 +471,9 @@ const list = directory.querySelector('ul');
 function filterPages() {
   const terms = termsFor(field.value);
   let count = 0;
-  for (const { row, words } of pages) {
-    row.hidden = !terms.every(term => words.includes(term));
+  for (const { row, words, topic } of pages) {
+    row.hidden = (directoryTopic.value && topic !== directoryTopic.value) ||
+      !terms.every(term => words.includes(term));
     if (!row.hidden) count++;
   }
   filter.querySelector('[role="status"]').textContent = count ? count + ' / ' + pages.length : 'No matches';
@@ -416,6 +481,7 @@ function filterPages() {
 }
 filter.hidden = false;
 field.addEventListener('input', filterPages);
+directoryTopic.addEventListener('change', filterPages);
 filterPages();
 directory.addEventListener('click', event => {
   if (!event.target.closest('a')) event.stopPropagation();
@@ -436,3 +502,74 @@ directory.closest('.dropdown').addEventListener('keydown', event => {
     navigate(event, field, list);
   }
 });
+
+// Share only an explicit search. Keep the text in a fragment and never
+// serialize visitor bookmarks, unrelated query parameters or arbitrary URLs.
+function resetSearchLink() {
+  copySearch.textContent = 'Copy search link';
+  searchLink.hidden = true;
+}
+
+function resultURL() {
+  const url = new URL(location.pathname, location.origin);
+  const params = new URLSearchParams({ scope });
+  if (input.value.trim()) params.set('q', input.value.trim());
+  if (scope === 'local' && topic.value) params.set('topic', topic.value);
+  if (scope === 'external' && website.value) params.set('site', website.value);
+  url.hash = 'find?' + params;
+  return url.href;
+}
+
+copySearch.addEventListener('click', async () => {
+  if (scope === 'saved') return;
+  const link = resultURL();
+  try {
+    await navigator.clipboard.writeText(link);
+    if (link === resultURL()) copySearch.textContent = 'Link copied';
+  } catch {
+    if (panel.hidden || link !== resultURL()) return;
+    searchLink.value = link;
+    searchLink.hidden = false;
+    searchLink.focus();
+    searchLink.select();
+  }
+});
+
+function browse(source, next, query = '', category = '', host = '') {
+  opener = source;
+  selectScope(next);
+  input.value = query;
+  if (next === 'local') topic.value = category;
+  if (next === 'external' && host) {
+    // The site catalog can finish loading after a link is opened.
+    if (![...website.options].some(option => option.value === host)) website.add(new Option(host, host));
+    website.value = host;
+  }
+  results.scrollTop = 0;
+  setExpanded(true);
+}
+
+topics.addEventListener('click', event => {
+  const button = event.target.closest('button[data-browse]');
+  if (!button) return;
+  const category = button.dataset.browse;
+  browse(button, category === 'external' ? 'external' : 'local', '', category);
+});
+topics.hidden = false;
+document.querySelector('a[href="#home-topics"]').hidden = false;
+
+function openSharedSearch() {
+  if (!location.hash.startsWith('#find?') || location.hash.length > 3500) return;
+  const params = new URLSearchParams(location.hash.slice(6));
+  const query = params.get('q') || '';
+  const next = params.get('scope');
+  const category = params.get('topic') || '';
+  const host = params.get('site') || '';
+  if (!['all', 'local', 'external'].includes(next) || query.length > 256 ||
+      ![...topic.options].some(option => option.value === category) ||
+      !/^[a-z0-9.-]{0,253}$/.test(host)) return;
+  browse(toggle, next, query, category, host);
+}
+
+window.addEventListener('hashchange', openSharedSearch);
+openSharedSearch();

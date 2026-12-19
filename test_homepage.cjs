@@ -60,6 +60,21 @@ async function checkStudio(page) {
       doc.querySelectorAll('stop').length, !!doc.querySelector('parsererror, script')];
   }, svg), ['svg', 8, 5, false]);
 
+  const [animation] = await Promise.all([
+    page.waitForEvent('download'), dialog.locator('[data-loop-sketch]').click(),
+  ]);
+  assert.equal(animation.suggestedFilename(), 'signal-knot-' + angle + '-loop.svg');
+  const motion = await readFile(await animation.path(), 'utf8');
+  assert.deepEqual(await page.evaluate(text => {
+    const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+    const loops = [...doc.querySelectorAll('animate')];
+    return [loops.length, loops.every(item => {
+      const values = item.getAttribute('values').split(';');
+      return item.getAttribute('dur') === '57600ms' && values[0] !== values[1] &&
+        values[0] === values.at(-1) && item.getAttribute('repeatCount') === 'indefinite';
+    }), !!doc.querySelector('parsererror, script, image, foreignObject')];
+  }, motion), [8, true, false]);
+
   // Also exercise the selectable link shown when clipboard access is denied.
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
   await dialog.locator('[data-copy-sketch]').click();
@@ -84,6 +99,355 @@ async function checkStudio(page) {
   await page.locator('.home-intro [data-expand-sketch]').waitFor();
 }
 
+// Hold third-party resources open until the site is usable, then simulate a
+// disconnected visitor. No form submissions or share requests leave the test.
+async function checkProviders(browser) {
+  const page = await browser.newPage({ reducedMotion: 'reduce', serviceWorkers: 'block' });
+  page.setDefaultTimeout(12000);
+  const errors = [];
+  const submissions = [];
+  const failedAssets = [];
+  let feedAvailable = false;
+  let feedAttempts = 0;
+  let timelines = 0;
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('response', response => {
+    const url = new URL(response.url());
+    if (url.origin === origin && response.status() >= 400) failedAssets.push(url.pathname);
+  });
+  await page.context().addCookies([{ url: origin, name: 'cookiesDirective', value: '1' }]);
+  let resume;
+  const stalled = new Promise(resolve => { resume = resolve; });
+  await page.route('**/*', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin === origin) return route.continue();
+    await stalled;
+    const headers = { 'Access-Control-Allow-Origin': '*' };
+    if (url.hostname === 'api.jublo.net') {
+      if (request.method() === 'OPTIONS') {
+        return route.fulfill({ headers: { ...headers, 'Access-Control-Allow-Headers': 'x-authorization, content-type' } });
+      }
+      if (url.pathname.endsWith('/oauth2/token')) {
+        feedAttempts++;
+        if (!feedAvailable) return route.fulfill({ headers, status: 401, json: { error: 'Unavailable' } });
+        return route.fulfill({ headers, json: { access_token: 'local-test' } });
+      }
+      timelines++;
+      return route.fulfill({ headers, json: [{
+        id: 42, id_str: '42', created_at: '2024-01-01T00:00:00Z', text: 'Example feed entry',
+        user: { screen_name: 'example', name: 'Author', profile_image_url: origin + '/assets/images/icon-150x150.png' },
+        entities: { media: [] },
+      }] });
+    }
+    if (url.hostname === 'formoid.net' && url.pathname === '/api/push') {
+      const { form } = JSON.parse(request.postData());
+      submissions.push(form);
+      return route.fulfill({ headers, contentType: 'text/plain', body: '{"response":"OK"}' });
+    }
+    if (url.hostname.endsWith('.xano.io') && url.pathname.includes('/auth/')) {
+      if (request.method() === 'OPTIONS') {
+        return route.fulfill({ headers: { ...headers, 'Access-Control-Allow-Headers': 'content-type' } });
+      }
+      submissions.push([url.pathname.split('/').pop(), request.postDataJSON()]);
+      return route.fulfill({ headers, status: 401, body: '{}' });
+    }
+    return route.abort();
+  });
+  try {
+    await page.goto(origin, { waitUntil: 'commit' });
+    await page.locator('[data-play-sketch]').waitFor();
+    await page.locator('#icon').click();
+    await page.waitForFunction(n => document.querySelectorAll('#search-results a').length === n,
+      files.length + destinations.size + 3);
+    await page.keyboard.press('Escape');
+  } finally {
+    resume();
+  }
+  await page.waitForLoadState('load');
+  assert.equal(await page.locator('[data-model-status]').textContent(), 'Preview');
+  for (const view of ['top', 'side', 'reverse', 'angle']) {
+    const button = page.locator('[data-view="' + view + '"]');
+    await button.click();
+    assert.equal(await button.getAttribute('aria-pressed'), 'true');
+    const poster = await page.locator('model-viewer').getAttribute('poster');
+    assert.ok(poster.endsWith('home-ship-' + view + '.webp'));
+    const displayed = await page.locator('.ship-stage').evaluate(stage =>
+      getComputedStyle(stage, '::after').backgroundImage);
+    assert.equal(displayed, 'url("' + origin + '/' + poster + '")');
+    assert.deepEqual(await page.evaluate(async url => {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      return [image.naturalWidth, image.naturalHeight];
+    }, poster), [1120, 700]);
+  }
+
+  for (const name of ['login', 'signup']) {
+    const opener = page.locator('#' + name + '-btn');
+    const dialog = page.locator('#' + name + '-popup');
+    await opener.click();
+    assert.ok(await dialog.locator('[type=email]').evaluate(input => input === document.activeElement));
+    await dialog.locator('[type=email]').fill('test@example.com');
+    await dialog.locator('[type=password]').fill('example only');
+    await dialog.locator('[type=submit]').click();
+    await dialog.getByRole('status').filter({ hasText: /failed/ }).waitFor();
+    assert.ok(await dialog.locator('[type=submit]').isEnabled());
+    await page.keyboard.press('Escape');
+    assert.ok(await opener.evaluate(button => button === document.activeElement));
+  }
+  assert.deepEqual(submissions, ['login', 'signup'].map(name =>
+    [name, { email: 'test@example.com', password: 'example only' }]));
+  for (const [title, fields] of [
+    ['Subscribe to our Newsletter', { Email: 'test@example.com' }],
+    ['Contact Form', { Name: 'Visitor', Email: 'test@example.com', Phone: '01234', Message: 'Local test' }],
+  ]) {
+    const form = page.locator('form[data-form-title="' + title + '"]');
+    for (const [key, value] of Object.entries(fields)) {
+      await form.locator('[data-form-field="' + key + '"]').fill(value);
+    }
+    await form.locator('[name=gdpr]').check();
+    await form.locator('[type=submit]').click();
+    await form.locator('..').locator('.alert-success').waitFor();
+    assert.deepEqual(submissions.at(-1), { title, data: Object.entries(fields) });
+  }
+
+  const social = page.locator('.archive-sharing button[aria-label]');
+  assert.equal(await social.count(), 6);
+  await page.evaluate(() => {
+    window.shares = [];
+    window.open = url => {
+      window.shares.push(new URL(url, location.href).hostname);
+      return { focus() {}, closed: true };
+    };
+  });
+  for (const button of await social.all()) await button.press('Enter');
+  assert.equal(await page.evaluate(() => new Set(window.shares).size), 6);
+  assert.equal(feedAttempts, 1, 'Denied feed requests must not enter a retry loop');
+  assert.equal(timelines, 0);
+  assert.equal(await page.locator('.archive-channels nav a:visible').count(), 2);
+  feedAvailable = true;
+  const classic = page.locator('[data-classic-style]');
+  await classic.click();
+  await page.reload();
+  await page.locator('#feed-4').getByText(/Example feed entry/).waitFor();
+  assert.equal(feedAttempts, 2);
+  assert.equal(timelines, 1);
+  const greeting = page.locator('#popup');
+  await greeting.waitFor();
+  const handle = page.locator('#drag-handle');
+  await handle.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  const box = await handle.boundingBox();
+  await page.mouse.move(box.x + 30, box.y + 14);
+  await page.mouse.down();
+  await page.mouse.move(20, 0, { steps: 4 });
+  await page.mouse.up();
+  await page.locator('#popup.floating').waitFor();
+  await page.locator('#close-btn').click();
+  assert.equal(await greeting.isVisible(), false);
+  assert.equal(await classic.getAttribute('aria-pressed'), 'true');
+  for (const style of ['classic', 'lab']) {
+    if (style === 'lab') await classic.click();
+    for (const width of [1440, 1024, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 820 });
+      const dimensions = await page.evaluate(() => [
+        document.documentElement.scrollWidth, document.querySelector('.navbar').offsetHeight,
+      ]);
+      assert.equal(dimensions[0], width, style + ' width');
+      assert.ok(dimensions[1] <= 85, style + ' navigation height at ' + width);
+    }
+  }
+  assert.deepEqual(errors, []);
+  assert.deepEqual(failedAssets, []);
+  await page.close();
+  console.log('Slow services, model views, accounts, forms, feeds, sharing and both layouts passed');
+}
+
+async function checkBook(page, temporary = false) {
+  const book = page.locator('#sketchbook');
+  const open = page.locator('[data-sketchbook]');
+  const name = book.locator('#sketch-name');
+  const saved = book.locator('.book-remove');
+  const file = book.locator('[type=file]');
+  const status = book.getByRole('status');
+  const sketch = page.locator('#signal-sketch');
+  const active = () => sketch.locator('[data-signal][aria-pressed=true]').getAttribute('data-signal');
+  await open.click();
+  assert.ok(await book.evaluate(el => el.scrollWidth === el.clientWidth));
+  assert.equal(await book.locator('.book-load').count(), 6);
+  await book.getByRole('button', { name: 'Open Afterglow' }).click();
+  assert.equal(await active(), 'helix');
+  await open.click();
+  await name.fill('Sunset <test>');
+  await name.press('Enter');
+  assert.equal(await saved.count(), 1);
+  if (temporary) {
+    assert.match(await book.locator('[data-book-storage]').textContent(), /tab only/);
+    await page.keyboard.press('Escape');
+    await open.click();
+    assert.equal(await saved.count(), 1);
+    await page.keyboard.press('Escape');
+    return;
+  }
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), book.locator('[data-export-book]').click(),
+  ]);
+  const contents = await readFile(await download.path());
+  const backup = JSON.parse(contents);
+  const expected = { mode: 'helix', palette: 'ember', phase: '18', layers: '38', twist: '-35', speed: '0.75' };
+  assert.deepEqual(backup, { version: 1, sketches: [{ name: 'Sunset <test>', state: expected }] });
+  await page.reload();
+  await sketch.locator('[data-expand-sketch]').click();
+  await open.click();
+  assert.equal(await saved.count(), 1);
+  assert.equal(await book.locator('.book-load strong').textContent(), 'Sunset <test>');
+  assert.equal(await book.locator('test').count(), 0);
+  await book.locator('.book-load').click();
+  assert.equal(await active(), 'helix');
+  assert.equal(await page.locator('#sketch-studio').isVisible(), true);
+  assert.ok(await open.evaluate(el => document.activeElement === el));
+  await page.keyboard.press('Control+z');
+  assert.equal(await active(), 'orbit');
+  await page.keyboard.press('Control+Shift+z');
+  assert.equal(await active(), 'helix');
+  await open.click();
+  await saved.click();
+  assert.equal(await saved.count(), 0);
+  await book.locator('[data-undo-remove]').click();
+  assert.equal(await saved.count(), 1);
+  await saved.click();
+  const upload = buffer => file.setInputFiles({ name: 'book.json', mimeType: 'application/json', buffer });
+  await upload(contents);
+  await saved.waitFor();
+  await upload(contents);
+  await status.getByText(/already in your book/).waitFor();
+  for (const patch of [{ mode: '__proto__' }, { layers: '999' }, { palette: 'constructor' }]) {
+    await book.locator('[data-book-list=saved]').click();
+    const bad = { name: 'Broken', state: { ...expected, ...patch } };
+    await upload(Buffer.from(JSON.stringify({ version: 1, sketches: [bad] })));
+    await status.getByText(/unchanged/).waitFor();
+    assert.equal(await saved.count(), 1);
+  }
+  await book.locator('[data-book-list=starters]').click();
+  await book.getByRole('button', { name: 'Open Light well' }).click();
+  assert.equal(await active(), 'prism');
+  await page.keyboard.press('Escape');
+  await page.locator('.home-intro [data-sketchbook]').waitFor();
+}
+
+async function checkOfflineEditor(browser) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 800 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(12000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.context().addCookies([{ url: origin, name: 'cookiesDirective', value: '1' }]);
+  await page.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
+  await page.goto(origin + '/index.html?signal=prism&phase=125&unrelated=ignored');
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload();
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  const assets = await page.evaluate(async () => {
+    const cachesInUse = (await caches.keys()).filter(k => k.startsWith('digital-lab-offline-sketch-'));
+    const cache = await caches.open(cachesInUse[0]);
+    return (await cache.keys()).map(request => request.url.slice(location.origin.length)).sort();
+  });
+  assert.deepEqual(assets, ['', 'home-lab.css', 'home-signal.js', 'home-sketchbook.js', 'images/home-traces.svg']
+    .map(file => '/.digital-lab-offline/' + file));
+  await page.context().setOffline(true);
+  await page.reload();
+  await page.getByRole('heading', { name: 'Digital Lab is offline' }).waitFor();
+  assert.equal(await page.locator('iframe, script:not([type=module]), form[action]').count(), 0);
+  assert.equal(await page.locator('[data-signal=prism]').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('.home-phase input').inputValue(), '125');
+  await page.locator('[data-sketchbook]').click();
+  await page.fill('#sketch-name', 'Offline prism');
+  await page.press('#sketch-name', 'Enter');
+  await page.keyboard.press('Escape');
+  await page.locator('[data-signal=helix]').click();
+  await page.locator('[data-palette=ember]').click();
+  const [png] = await Promise.all([
+    page.waitForEvent('download'), page.locator('[data-save-sketch]').click(),
+  ]);
+  assert.equal(png.suggestedFilename(), 'signal-helix-125.png');
+  await page.context().setOffline(false);
+  await Promise.all([page.waitForNavigation(), page.getByText('Try again').click()]);
+  await page.locator('#home-title').waitFor();
+  await page.locator('[data-play-sketch]').waitFor();
+  assert.ok(!page.url().includes('unrelated'));
+  assert.equal(await page.locator('[data-signal=helix]').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('[data-palette=ember]').getAttribute('aria-pressed'), 'true');
+  await page.locator('[data-sketchbook]').click();
+  await page.getByRole('button', { name: 'Open Offline prism' }).click();
+  assert.equal(await page.locator('[data-signal=prism]').getAttribute('aria-pressed'), 'true');
+  // Removing just the editor cache should leave the original retry page intact.
+  await page.evaluate(async () => {
+    for (const k of await caches.keys()) if (k.startsWith('digital-lab-offline-sketch-')) await caches.delete(k);
+  });
+  await page.context().setOffline(true);
+  await page.goto(origin);
+  await page.getByRole('heading', { name: 'Digital Lab is offline' }).waitFor();
+  assert.equal(await page.locator('script').count(), 0);
+  assert.equal(await page.getByRole('link', { name: 'Try again' }).getAttribute('href'), '/');
+  assert.deepEqual(errors, []);
+  await page.close();
+  console.log('Offline editor, private cache scope, reconnect and retry fallback passed');
+}
+
+async function checkDiscovery(page) {
+  const search = page.locator('#search-input');
+  const results = page.locator('#search-results a');
+  const topic = page.locator('[data-search-topic]');
+  const website = page.locator('[data-search-site]');
+  const share = page.locator('[data-copy-search]');
+  const directory = await page.locator('#home-page-list a').evaluateAll(links =>
+    links.map(link => ({ path: decodeURIComponent(link.pathname.slice(1)), topic: link.dataset.topic })));
+  const categories = await page.locator('.topic-grid button').evaluateAll(items => items.map(b => b.dataset.browse));
+  assert.equal(new Set(categories).size, 8);
+  assert.ok(directory.every(item => categories.includes(item.topic)));
+  await page.locator('#home-lab').getByRole('link', { name: 'Browse by topic' }).click();
+  await page.locator('[data-browse=physics]').click();
+  assert.equal(await topic.inputValue(), 'physics');
+  assert.ok(await search.evaluate(input => document.activeElement === input));
+  for (const category of [...categories, 'html']) {
+    await topic.selectOption(category);
+    const paths = await results.evaluateAll(links => links.map(link => {
+      const path = decodeURIComponent(link.pathname.slice(1));
+      return !path || path.endsWith('/') ? path + 'index.html' : path;
+    }));
+    assert.deepEqual(paths.sort(), directory.filter(item => category === 'html' || item.topic === category)
+      .map(item => item.path).sort(), category);
+  }
+  await topic.selectOption('science');
+  await search.fill('epigenetics');
+  assert.ok((await results.evaluateAll(links => links.map(link => link.pathname))).includes('/mvm.html'));
+  await topic.selectOption('physics');
+  await search.fill('Quantum Dream');
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+  await share.click();
+  const link = await page.locator('.home-search-link').inputValue();
+  assert.equal(link, origin + '/#find?scope=local&q=Quantum+Dream&topic=physics');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.browse), 'physics');
+  await page.goto(link.replace('/#', '/index.html#'));
+  await search.waitFor();
+  assert.equal(await topic.inputValue(), 'physics');
+  assert.equal(await search.inputValue(), 'Quantum Dream');
+  assert.deepEqual(await results.evaluateAll(links => links.map(link => link.pathname).sort()),
+    ['/QuantumDreamWeaver-Compact.html', '/QuantumDreamWeaver.html']);
+  await page.keyboard.press('Escape');
+
+  await page.locator('[data-browse=external]').click();
+  await website.selectOption('github.com');
+  await page.getByText(destinations.size + ' results', { exact: true }).waitFor({ state: 'hidden' });
+  const github = new Set([...destinations].filter(href => new URL(href).hostname === 'github.com'));
+  await page.waitForFunction(n => document.querySelectorAll('#search-results a').length === n, github.size);
+  assert.deepEqual(new Set(await results.evaluateAll(links => links.map(link => link.href))), github);
+  await page.locator('[data-scope=saved]').click();
+  assert.equal(await share.isVisible(), false);
+  assert.equal(await website.isVisible(), false);
+  await page.keyboard.press('Escape');
+}
+
 async function checkFallbacks(browser) {
   for (const javaScriptEnabled of [false, true]) {
     const page = await browser.newPage({
@@ -104,6 +468,7 @@ async function checkFallbacks(browser) {
     assert.equal(await page.locator('.home-project > a:visible').count(), 9);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
     if (javaScriptEnabled) {
+      await checkBook(page, true);
       await page.locator('.home-project .home-bookmark').first().click();
       const saved = page.locator('.home-open-saved');
       assert.match(await saved.textContent(), /this tab only/);
@@ -161,6 +526,10 @@ async function check(browser, width) {
   const paths = await links.evaluateAll(items => items.map(a => decodeURIComponent(a.pathname.slice(1))));
   assert.deepEqual(paths.sort(), [...files].sort());
   const filter = nav.getByRole('searchbox', { name: 'Filter pages' });
+  const directoryTopic = nav.locator('.home-directory-filter select');
+  await directoryTopic.selectOption('games');
+  assert.equal(await links.filter({ visible: true }).count(), await nav.locator('#home-page-list [data-topic=games]').count());
+  await directoryTopic.selectOption('');
   await filter.fill('Causal Trace');
   await filter.press('ArrowDown');
   assert.equal(await page.evaluate(() => document.activeElement.pathname), '/CausalTrace.html');
@@ -183,11 +552,18 @@ async function check(browser, width) {
   await nav.locator('[data-suggestion]').click();
   assert.equal(await search.inputValue(), 'Quantum Dream Weaver');
   assert.equal(await matches.first().getAttribute('href'), origin + '/QuantumDreamWeaver.html');
-  await search.fill('');
-  await search.press('Escape');
 
   offlineIndexes = false;
-  await page.keyboard.press('/');
+  if (width === 320) {
+    await nav.locator('[data-retry-indexes]').click();
+    assert.equal(await search.inputValue(), 'Quantum Dream Weaver');
+    assert.ok(await search.evaluate(input => document.activeElement === input));
+    await search.fill('');
+  } else {
+    await search.fill('');
+    await search.press('Escape');
+    await page.keyboard.press('/');
+  }
   await nav.locator('[data-scope="external"]').click();
   await nav.getByText(destinations.size + ' results', { exact: true }).waitFor();
   const hrefs = await matches.evaluateAll(items => items.map(a => a.href));
@@ -266,6 +642,10 @@ async function check(browser, width) {
   assert.equal(await matches.count(), 0);
   assert.equal(await saved.isVisible(), false);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'search-input');
+  await page.keyboard.press('Escape');
+  await page.goto(origin);
+  await checkBook(page);
+  await checkDiscovery(page);
   assert.deepEqual(errors, []);
   await page.close();
   console.log(width + 'px passed for ' + files.length + ' pages, ' + destinations.size + ' external URLs, gallery, bookmarks and sketch studio');
@@ -274,6 +654,8 @@ async function check(browser, width) {
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   try {
+    await checkOfflineEditor(browser);
+    await checkProviders(browser);
     await checkFallbacks(browser);
     for (const width of [1440, 390, 320]) await check(browser, width);
   } finally {

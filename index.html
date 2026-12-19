@@ -37,6 +37,8 @@
     </script>
     <link rel="manifest" href="/manifest.json">
     <link rel="preload" as="style" href="assets/home-lab.css">
+    <link rel="modulepreload" href="assets/home-lab.js">
+    <link rel="modulepreload" href="assets/home-signal.js">
     <script type="module" src="assets/home-search.js"></script>
     <script src="jquery.js"></script>
 </head>
@@ -109,7 +111,9 @@
 </head>
 <body>
 
-    <a class="home-skip" href="#home-lab">Skip to Digital Lab</a>
+    <div role="navigation" aria-label="Skip navigation">
+      <a class="home-skip" href="#home-lab">Skip to Digital Lab</a>
+    </div>
     <button class="webPluginToggleButton">▶ Web Plugins</button>
     <div class="webPluginPopup">
         <form class="webPluginForm">
@@ -162,7 +166,7 @@
 </body>
 </html>
 
-<script src="https://js.linkz.ai/?key=63d05d33aa99bc94ae7e4ae0"></script>
+<script async src="https://js.linkz.ai/?key=63d05d33aa99bc94ae7e4ae0"></script>
 
 
 </body>
@@ -863,6 +867,8 @@ window.onload = function() {
       const images = document.querySelectorAll('img:not([loading=lazy])');
       images.forEach((img) => {
         const src = img.getAttribute('src');
+        // Sketchbook previews are drawn on demand and have no URL yet.
+        if (!src) return;
         img.setAttribute('data-src', src);
         img.removeAttribute('src');
         img.setAttribute('src', img.getAttribute('data-src'));
@@ -1032,7 +1038,7 @@ window.onload = function() {
       const formattedDate = lastModified.toLocaleString();
 
       // Create a new div element to display the last modified date
-      const lastModifiedDiv = document.createElement('div');
+      const lastModifiedDiv = document.createElement('footer');
       lastModifiedDiv.id = 'lastModified';
       lastModifiedDiv.textContent = `This page was last modified on: ${formattedDate}`;
 
@@ -1110,7 +1116,9 @@ window.addEventListener("keydown", function(event) {
   }
 }, false);
 </script>
-    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&display=swap" rel="stylesheet">
+    <!-- Load optional typefaces without delaying the navigation and sketch. -->
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&display=swap" rel="stylesheet"></noscript>
     <style>
       .myPopup {
         position: fixed;
@@ -1162,8 +1170,8 @@ window.addEventListener("keydown", function(event) {
     </style>
   </head>
   <body>
-    <div class="myPopup" id="popup" style="display: none;">
-      <span class="myCloseBtn" id="close-btn">&times;</span>
+    <div class="myPopup" id="popup" style="display: none;" role="region" aria-labelledby="drag-handle">
+      <button type="button" class="myCloseBtn" id="close-btn" aria-label="Dismiss returning visitor greeting">&times;</button>
       <h2 id="drag-handle">Thanks for returning!</h2>
       <p>We're glad to see you again. Please let us know if there's anything we can help you with.</p>
       <a href="#" class="myContinueBtn" id="continue-btn">Continue</a>
@@ -1308,40 +1316,51 @@ if ('Notification' in window) Notification.requestPermission().then(function(per
   // Check if the visitor has been here before
   const visitorIPCookie = document.cookie.match(/visitorIP=([^;]+)/);
   if (visitorIPCookie) {
-    const visitorIP = visitorIPCookie[1];
-    console.log(`Welcome back, visitor with IP address: ${visitorIP}`);
+    console.log('Welcome back!');
     const popup = document.getElementById('popup');
-    popup.style.display = 'block';
     const closeBtn = document.getElementById('close-btn');
     const continueBtn = document.getElementById('continue-btn');
 
-    // Close pop-up when the close button or continue button is clicked
-    function closePopup() {
+    // Dock the greeting in the page, clear of the sketch controls and deep
+    // links. A visitor can still drag it out to use it as a floating panel.
+    document.addEventListener('DOMContentLoaded', () => {
+      document.querySelector('#home-lab .home-ai').before(popup);
+      popup.style.display = 'grid';
+    });
+
+    function closePopup(event) {
+      event.preventDefault();
       popup.style.display = 'none';
     }
 
     closeBtn.addEventListener('click', closePopup);
     continueBtn.addEventListener('click', closePopup);
+    popup.addEventListener('keydown', event => {
+      if (event.key === 'Escape') closePopup(event);
+    });
 
-    // Make the pop-up draggable
     const dragHandle = document.getElementById('drag-handle');
-    dragHandle.addEventListener('mousedown', function (event) {
-      const offsetX = event.clientX - popup.getBoundingClientRect().left;
-      const offsetY = event.clientY - popup.getBoundingClientRect().top;
-
-      function onMouseMove(event) {
-        popup.style.transform = 'none';
-        popup.style.left = event.clientX - offsetX + 'px';
-        popup.style.top = event.clientY - offsetY + 'px';
-      }
-
-      function onMouseUp() {
-        document.removeEventListener('mousemove', onMouseMove);
-        document.removeEventListener('mouseup', onMouseUp);
-      }
-
-      document.addEventListener('mousemove', onMouseMove);
-      document.addEventListener('mouseup', onMouseUp);
+    let offset;
+    dragHandle.addEventListener('pointerdown', event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      const rect = popup.getBoundingClientRect();
+      const nav = document.querySelector('#dropdown-menu-0 .navbar');
+      const top = Math.max(0, nav.getBoundingClientRect().bottom);
+      offset = { x: event.clientX - rect.left, y: event.clientY - rect.top, top };
+      popup.style.setProperty('--greeting-top', top + 'px');
+      dragHandle.setPointerCapture(event.pointerId);
+    });
+    dragHandle.addEventListener('pointermove', event => {
+      if (!offset || !dragHandle.hasPointerCapture(event.pointerId)) return;
+      popup.classList.add('floating');
+      popup.style.left = Math.max(0, Math.min(innerWidth - popup.offsetWidth, event.clientX - offset.x)) + 'px';
+      popup.style.top = Math.max(offset.top, Math.min(innerHeight - popup.offsetHeight, event.clientY - offset.y)) + 'px';
+    });
+    dragHandle.addEventListener('lostpointercapture', () => { offset = null; });
+    window.addEventListener('resize', () => {
+      popup.classList.remove('floating');
+      popup.style.removeProperty('left');
+      popup.style.removeProperty('top');
     });
 
   } else {
@@ -1730,7 +1749,7 @@ window.smartsupp||(function(d) {
         }
       }
     </style>
-<script src="https://js.linkz.ai/?key=63d05d33aa99bc94ae7e4ae0"></script>
+<script async src="https://js.linkz.ai/?key=63d05d33aa99bc94ae7e4ae0"></script>
 
 
 <style>
@@ -1773,15 +1792,18 @@ window.smartsupp||(function(d) {
 
 
 
-      <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Playfair+Display:400,700&subset=latin,cyrillic">
-      <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Alegreya+Sans:400,700&subset=latin,vietnamese,latin-ext">
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Playfair+Display:400,700&subset=latin,cyrillic" media="print" onload="this.media='all'">
+      <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Playfair+Display:400,700&subset=latin,cyrillic"></noscript>
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Alegreya+Sans:400,700&subset=latin,vietnamese,latin-ext" media="print" onload="this.media='all'">
+      <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Alegreya+Sans:400,700&subset=latin,vietnamese,latin-ext"></noscript>
       <link rel="stylesheet" href="assets/web/assets/mobirise-icons/mobirise-icons.css">
       <link rel="stylesheet" href="assets/tether/tether.min.css">
       <link rel="stylesheet" href="assets/bootstrap/css/bootstrap.min.css">
       <link rel="stylesheet" href="assets/facebook-plugin/style.css">
       <link rel="stylesheet" href="assets/web/assets/gdpr-plugin/gdpr-styles.css">
       <link rel="stylesheet" href="assets/socicon/css/socicon.min.css">
-      <link rel="stylesheet" href="https://netdna.bootstrapcdn.com/font-awesome/4.0.3/css/font-awesome.css">
+      <link rel="stylesheet" href="https://netdna.bootstrapcdn.com/font-awesome/4.0.3/css/font-awesome.css" media="print" onload="this.media='all'">
+      <noscript><link rel="stylesheet" href="https://netdna.bootstrapcdn.com/font-awesome/4.0.3/css/font-awesome.css"></noscript>
       <link rel="stylesheet" href="assets/jquery.socialfeed.css">
       <link rel="stylesheet" href="assets/style.css">
       <link rel="stylesheet" href="assets/style.css">
@@ -1789,7 +1811,8 @@ window.smartsupp||(function(d) {
       <link rel="stylesheet" href="assets/puritym/css/style.css">
       <link rel="stylesheet" href="assets/dropdown-menu/style.light.css">
       <link rel="preload" as="style" href="assets/mobirise/css/mbr-additional.css">
-      <link rel="stylesheet" href="assets/mobirise/css/mbr-additional.css" type="text/css">
+      <link rel="stylesheet" href="assets/mobirise/css/mbr-additional.css" type="text/css" media="print" onload="this.media='all'">
+      <noscript><link rel="stylesheet" href="assets/mobirise/css/mbr-additional.css" type="text/css"></noscript>
 
       <link rel="stylesheet" type="text/css" href="newadbutton.css">
       <link rel="stylesheet" href="assets/bootstrap/css/bootstrap.min.css">
@@ -1801,7 +1824,8 @@ window.smartsupp||(function(d) {
          <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Jost:100,200,300,400,500,600,700,800,900,100i,200i,300i,400i,500i,600i,700i,800i,900i&display=swap">
       </noscript>
       <link rel="preload" as="style" href="assets/mobirise/css/mbr-additional.css">
-      <link rel="stylesheet" href="assets/mobirise/css/mbr-additional.css" type="text/css">
+      <link rel="stylesheet" href="assets/mobirise/css/mbr-additional.css" type="text/css" media="print" onload="this.media='all'">
+      <noscript><link rel="stylesheet" href="assets/mobirise/css/mbr-additional.css" type="text/css"></noscript>
     <script>
         // Select all images in the document
         var images = document.querySelectorAll('img');
@@ -1913,7 +1937,7 @@ function topFunction() {
          <nav class="navbar navbar-dropdown transparent navbar-fixed-top bg-color" aria-label="Site navigation">
          <div class="container">
          <div class="navbar-brand">
-            <a href="https://kai9987kai.co.uk" class="navbar-logo"><img src="assets/images/2019-11-4-128x128.jpg" alt="kai9987kai"></a>
+            <a href="https://kai9987kai.co.uk" class="navbar-logo"><img src="assets/images/2019-11-4-128x128.jpg" alt="kai9987kai" width="128" height="128" fetchpriority="high"></a>
             <a class="text-black" href="https://kai9987kai.co.uk">kai9987kai</a>
          </div>
          <button class="navbar-toggler pull-xs-right hidden-md-up" type="button" data-toggle="collapse" data-target="#exCollapsingNavbar" aria-controls="exCollapsingNavbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -1922,8 +1946,9 @@ function topFunction() {
          <link rel="stylesheet" href="Search.css">
 <html>
 <head>
-  <link href="https://fonts.googleapis.com/css?family=Roboto" rel="stylesheet" type="text/css">
-  <script src="https://apis.google.com/js/api:client.js"></script>
+  <link href="https://fonts.googleapis.com/css?family=Roboto" rel="stylesheet" type="text/css" media="print" onload="this.media='all'">
+  <noscript><link href="https://fonts.googleapis.com/css?family=Roboto" rel="stylesheet" type="text/css"></noscript>
+  <script async src="https://apis.google.com/js/api:client.js"></script>
   <script>
   var googleUser = {};
   var startApp = function() {
@@ -2013,10 +2038,20 @@ function topFunction() {
     </button>
   </template>
   <div id="search-results">
+    <select data-search-topic aria-label="Filter site pages by topic" hidden>
+      <option value="">All site links</option>
+      <option value="html">All HTML pages</option>
+    </select>
+    <select data-search-site aria-label="Filter external links by website" hidden>
+      <option value="">All websites</option>
+    </select>
     <div class="home-result-summary">
       <p role="status"></p>
+      <button type="button" data-retry-indexes hidden>Retry loading links</button>
       <button type="button" data-export-links hidden></button>
+      <button type="button" data-copy-search hidden>Copy search link</button>
     </div>
+    <input type="url" class="home-search-link" aria-label="Search link" hidden readonly>
     <button type="button" data-suggestion hidden></button>
     <ul aria-label="Search results"></ul>
   </div>
@@ -2037,7 +2072,7 @@ function topFunction() {
           </div>
         </div>
       </details>
-<script src="https://js.linkz.ai/?key=63d05d33aa99bc94ae7e4ae0"></script>
+<script async src="https://js.linkz.ai/?key=63d05d33aa99bc94ae7e4ae0"></script>
 
 
 <ul class="nav-dropdown collapse pull-xs-right navbar-toggleable-sm nav navbar-nav" id="exCollapsingNavbar"><li class="nav-item"><a class="nav-link link" href="kai9987kai@gmail.com"></a></li><li class="nav-item dropdown open"><a class="nav-link link dropdown-toggle text-box1" data-toggle="dropdown-submenu" href="https://kai9987kai.co.uk/" aria-expanded="true">Pages</a><div class="dropdown-menu home-pages-menu">
@@ -2046,284 +2081,287 @@ function topFunction() {
   <div class="home-directory-filter" hidden>
     <input type="search" placeholder="Filter pages" aria-label="Filter pages" aria-controls="home-page-list" autocomplete="off">
     <span role="status"></span>
+    <select aria-label="Filter directory by topic" aria-controls="home-page-list">
+      <option value="">All topics</option>
+    </select>
   </div>
   <ul id="home-page-list" aria-label="All HTML pages">
-  <li><a href="22.html">22.html</a></li>
-  <li><a href="3dhybridv4.html">3dhybridv4.html</a></li>
-  <li><a href="3dhybridv5.html">3dhybridv5.html</a></li>
-  <li><a href="3dmarketplace.html">3dmarketplace.html</a></li>
-  <li><a href="3dquote.html">3dquote.html</a></li>
-  <li><a href="3dvisuals.html">3dvisuals.html</a></li>
-  <li><a href="404.html">404.html</a></li>
-  <li><a href="5g-datasharing.html">5g-datasharing.html</a></li>
-  <li><a href="AETERNAG3.html">AETERNAG3.html</a></li>
-  <li><a href="agents/interactive-agents.html">agents/interactive-agents.html</a></li>
-  <li><a href="ai-animationgen.html">ai-animationgen.html</a></li>
-  <li><a href="ai-quiz.html">ai-quiz.html</a></li>
-  <li><a href="Aichathelp.html">Aichathelp.html</a></li>
-  <li><a href="AIDemon.html">AIDemon.html</a></li>
-  <li><a href="aitrainer.html">aitrainer.html</a></li>
-  <li><a href="Algorithmpatterngeneration.html">Algorithmpatterngeneration.html</a></li>
-  <li><a href="amazon-affiliate.html">amazon-affiliate.html</a></li>
-  <li><a href="androidclone.html">androidclone.html</a></li>
-  <li><a href="Animation-Builder.html">Animation-Builder.html</a></li>
-  <li><a href="APP-TRANSLATOR.html">APP-TRANSLATOR.html</a></li>
-  <li><a href="ar-expeirence.html">ar-expeirence.html</a></li>
-  <li><a href="armnervesim.html">armnervesim.html</a></li>
-  <li><a href="ATS.html">ATS.html</a></li>
-  <li><a href="atsmax.html">atsmax.html</a></li>
-  <li><a href="Audiolab.html">Audiolab.html</a></li>
-  <li><a href="AutoClicker.html">AutoClicker.html</a></li>
-  <li><a href="autounwrap.html">autounwrap.html</a></li>
-  <li><a href="aux.html">aux.html</a></li>
-  <li><a href="beta-evo-net.html">beta-evo-net.html</a></li>
-  <li><a href="beta-index.html">beta-index.html</a></li>
-  <li><a href="beta-port/index.html">beta-port/index.html</a></li>
-  <li><a href="BETA.html">BETA.html</a></li>
-  <li><a href="Beta/index.html">Beta/index.html</a></li>
-  <li><a href="Beta/PageList.html">Beta/PageList.html</a></li>
-  <li><a href="beta12.html">beta12.html</a></li>
-  <li><a href="betaanimalsim.html">betaanimalsim.html</a></li>
-  <li><a href="BetaAwareEnvoAgents.html">BetaAwareEnvoAgents.html</a></li>
-  <li><a href="bioexplorer.html">bioexplorer.html</a></li>
-  <li><a href="biolab/index.html">biolab/index.html</a></li>
-  <li><a href="Biosphere.html">Biosphere.html</a></li>
-  <li><a href="black3.0_leafinjection.html">black3.0_leafinjection.html</a></li>
-  <li><a href="blog/blog.html">blog/blog.html</a></li>
-  <li><a href="blog/post-1.html">blog/post-1.html</a></li>
-  <li><a href="blog/post-2.html">blog/post-2.html</a></li>
-  <li><a href="blog/post-3.html">blog/post-3.html</a></li>
-  <li><a href="blog/post-4.html">blog/post-4.html</a></li>
-  <li><a href="blog/post-5.html">blog/post-5.html</a></li>
-  <li><a href="blog/post.html">blog/post.html</a></li>
-  <li><a href="blue_lotus_fermentation_simulator.html">blue_lotus_fermentation_simulator.html</a></li>
-  <li><a href="Botevolab.html">Botevolab.html</a></li>
-  <li><a href="boxingai.html">boxingai.html</a></li>
-  <li><a href="BrowserScanner.html">BrowserScanner.html</a></li>
-  <li><a href="BU/Biggest%20Unicode.html">BU/Biggest Unicode.html</a></li>
-  <li><a href="CanvasEcoSiM.html">CanvasEcoSiM.html</a></li>
-  <li><a href="cardrop.html">cardrop.html</a></li>
-  <li><a href="catmonk/index.html">catmonk/index.html</a></li>
-  <li><a href="CausalTrace.html">CausalTrace.html</a></li>
-  <li><a href="chat.html">chat.html</a></li>
-  <li><a href="chatbot-Research.html">chatbot-Research.html</a></li>
-  <li><a href="chatbotlow.html">chatbotlow.html</a></li>
-  <li><a href="chatbotmax.html">chatbotmax.html</a></li>
-  <li><a href="Chatemo.html">Chatemo.html</a></li>
-  <li><a href="Christmas/COUNTDOWN.html">Christmas/COUNTDOWN.html</a></li>
-  <li><a href="CIFAR-100.html">CIFAR-100.html</a></li>
-  <li><a href="Citadel.html">Citadel.html</a></li>
-  <li><a href="clay_ios.html">clay_ios.html</a></li>
-  <li><a href="CodeCompacter.html">CodeCompacter.html</a></li>
-  <li><a href="college-work.html">college-work.html</a></li>
-  <li><a href="College/index.html">College/index.html</a></li>
-  <li><a href="colourcube.html">colourcube.html</a></li>
-  <li><a href="colourwordsearch.html">colourwordsearch.html</a></li>
-  <li><a href="compressedindexbeta.html">compressedindexbeta.html</a></li>
-  <li><a href="Creative%20Canvas%20Pro.html">Creative Canvas Pro.html</a></li>
-  <li><a href="cretatepost.html">cretatepost.html</a></li>
-  <li><a href="dashboard.html">dashboard.html</a></li>
-  <li><a href="DIAMOND-SIM-FLY/diamond-nexus.html">DIAMOND-SIM-FLY/diamond-nexus.html</a></li>
-  <li><a href="DIAMOND-SIM-FLY/fly-diamond-nexus.html">DIAMOND-SIM-FLY/fly-diamond-nexus.html</a></li>
-  <li><a href="DIAMOND-SIM-FLY/index.html">DIAMOND-SIM-FLY/index.html</a></li>
-  <li><a href="DIAMOND-SIM-FLY/worldlab.html">DIAMOND-SIM-FLY/worldlab.html</a></li>
-  <li><a href="DIAMOND-Simulation.html">DIAMOND-Simulation.html</a></li>
-  <li><a href="diamond/main.html">diamond/main.html</a></li>
-  <li><a href="diamond_neural.html">diamond_neural.html</a></li>
-  <li><a href="digital_lab_os_2026_observatory.html">digital_lab_os_2026_observatory.html</a></li>
-  <li><a href="dna.html">dna.html</a></li>
-  <li><a href="doorbellsim.html">doorbellsim.html</a></li>
-  <li><a href="DreamWeaver.html">DreamWeaver.html</a></li>
-  <li><a href="dual-networks.html">dual-networks.html</a></li>
-  <li><a href="echodecoder.html">echodecoder.html</a></li>
-  <li><a href="ecosim7.html">ecosim7.html</a></li>
-  <li><a href="Ecosimenv.html">Ecosimenv.html</a></li>
-  <li><a href="email%20bomber/email%20bomber.html">email bomber/email bomber.html</a></li>
-  <li><a href="envocar.html">envocar.html</a></li>
-  <li><a href="EvoBlob.html">EvoBlob.html</a></li>
-  <li><a href="evolab.html">evolab.html</a></li>
-  <li><a href="Evolutionary-EcosystemSimulation.html">Evolutionary-EcosystemSimulation.html</a></li>
-  <li><a href="evosite.html">evosite.html</a></li>
-  <li><a href="Evolution-Studio.html">Evolution-Studio.html</a></li>
-  <li><a href="extrapong/index.html">extrapong/index.html</a></li>
-  <li><a href="Family.html">Family.html</a></li>
-  <li><a href="flappy-bird-clone.html">flappy-bird-clone.html</a></li>
-  <li><a href="flappychicken.html">flappychicken.html</a></li>
-  <li><a href="Flipper_One_Standalone_Simulator.html">Flipper_One_Standalone_Simulator.html</a></li>
-  <li><a href="FontLabOnline.html">FontLabOnline.html</a></li>
-  <li><a href="fractalAgents.html">fractalAgents.html</a></li>
-  <li><a href="gcode-random.html">gcode-random.html</a></li>
-  <li><a href="gearboxes/Simulation1.html">gearboxes/Simulation1.html</a></li>
-  <li><a href="gearboxes/Simulation2-DynamicFEA.html">gearboxes/Simulation2-DynamicFEA.html</a></li>
-  <li><a href="gearboxes/Simulation3-heavylift.html">gearboxes/Simulation3-heavylift.html</a></li>
-  <li><a href="gearboxes/simulation4-wormdrive.html">gearboxes/simulation4-wormdrive.html</a></li>
-  <li><a href="gearboxes/Simulation5-asynchronousclutch.html">gearboxes/Simulation5-asynchronousclutch.html</a></li>
-  <li><a href="genisis-studio-ext.html">genisis-studio-ext.html</a></li>
-  <li><a href="giraffe_enclosure_realistic.html">giraffe_enclosure_realistic.html</a></li>
-  <li><a href="github_pages_chat/index.html">github_pages_chat/index.html</a></li>
-  <li><a href="GutLining-Sim.html">GutLining-Sim.html</a></li>
-  <li><a href="hardwaretools.html">hardwaretools.html</a></li>
-  <li><a href="highmode.html">highmode.html</a></li>
-  <li><a href="highmodel.html">highmodel.html</a></li>
-  <li><a href="history-timeline.html">history-timeline.html</a></li>
-  <li><a href="hivemind.html">hivemind.html</a></li>
-  <li><a href="html-webpreviews.html">html-webpreviews.html</a></li>
-  <li><a href="HtmlGridLayout-Generator.html">HtmlGridLayout-Generator.html</a></li>
-  <li><a href="htmlopt.html">htmlopt.html</a></li>
-  <li><a href="htmlsavsandpreview.html">htmlsavsandpreview.html</a></li>
-  <li><a href="Hybrid-Computing-Project-1X4G.html">Hybrid-Computing-Project-1X4G.html</a></li>
-  <li><a href="hybrid-intel-studio.html">hybrid-intel-studio.html</a></li>
-  <li><a href="Hybrid-Super-Brain-Simulation.html">Hybrid-Super-Brain-Simulation.html</a></li>
-  <li><a href="hybridagent-nov.html">hybridagent-nov.html</a></li>
-  <li><a href="HYPERION-20_Standalone_Simulator.html">HYPERION-20_Standalone_Simulator.html</a></li>
-  <li><a href="Illusions.html">Illusions.html</a></li>
-  <li><a href="index.html">index.html</a></li>
-  <li><a href="index_files/905116.html">index_files/905116.html</a></li>
-  <li><a href="index_files/ads.html">index_files/ads.html</a></li>
-  <li><a href="index_files/comments.html">index_files/comments.html</a></li>
-  <li><a href="index_files/saved_resource%281%29.html">index_files/saved_resource(1).html</a></li>
-  <li><a href="index_files/saved_resource.html">index_files/saved_resource.html</a></li>
-  <li><a href="index_files/xd_arbiter.html">index_files/xd_arbiter.html</a></li>
-  <li><a href="index_files/zrt_lookup.html">index_files/zrt_lookup.html</a></li>
-  <li><a href="Infinitescroll.html">Infinitescroll.html</a></li>
-  <li><a href="innvoativeplantsim.html">innvoativeplantsim.html</a></li>
-  <li><a href="inspired.html">inspired.html</a></li>
-  <li><a href="interactive-canvas.html">interactive-canvas.html</a></li>
-  <li><a href="interactive-heart.html">interactive-heart.html</a></li>
-  <li><a href="Interactivev5.html">Interactivev5.html</a></li>
-  <li><a href="invisible-message.html">invisible-message.html</a></li>
-  <li><a href="invisible-zalgo.html">invisible-zalgo.html</a></li>
-  <li><a href="InvisibleText.html">InvisibleText.html</a></li>
-  <li><a href="iphone-compare.html">iphone-compare.html</a></li>
-  <li><a href="kai9987kai_digital_lab_blueprint.html">kai9987kai_digital_lab_blueprint.html</a></li>
-  <li><a href="KaiLab_SignalForge.html">KaiLab_SignalForge.html</a></li>
-  <li><a href="keycoach.html">keycoach.html</a></li>
-  <li><a href="Labyrinth.html">Labyrinth.html</a></li>
-  <li><a href="LegoCadModel.html">LegoCadModel.html</a></li>
-  <li><a href="lift_gearbox_diagram.html">lift_gearbox_diagram.html</a></li>
-  <li><a href="LLMTrainingStudio.html">LLMTrainingStudio.html</a></li>
-  <li><a href="LocalAI.html">LocalAI.html</a></li>
-  <li><a href="localstorage.html">localstorage.html</a></li>
-  <li><a href="lockedpage.html">lockedpage.html</a></li>
-  <li><a href="login.html">login.html</a></li>
-  <li><a href="magnesithea_viewer.html">magnesithea_viewer.html</a></li>
-  <li><a href="makeai.html">makeai.html</a></li>
-  <li><a href="mangocurry.html">mangocurry.html</a></li>
-  <li><a href="Marsgbsim.html">Marsgbsim.html</a></li>
-  <li><a href="mathwavevisuals.html">mathwavevisuals.html</a></li>
-  <li><a href="maze.html">maze.html</a></li>
-  <li><a href="mazesolve.html">mazesolve.html</a></li>
-  <li><a href="MCPCMS.html">MCPCMS.html</a></li>
-  <li><a href="MED/Window%20into%20the%20past%20project_files/header.htm">MED/Window into the past project_files/header.htm</a></li>
-  <li><a href="MED/Window-past-project.htm">MED/Window-past-project.htm</a></li>
-  <li><a href="Medieval-Dining-Hall--Project.html">Medieval-Dining-Hall--Project.html</a></li>
-  <li><a href="Mega%20sad%20kipper%20page.html">Mega sad kipper page.html</a></li>
-  <li><a href="meta-auto.html">meta-auto.html</a></li>
-  <li><a href="mindscapes.html">mindscapes.html</a></li>
-  <li><a href="Minecraft%20maps/index.html">Minecraft maps/index.html</a></li>
-  <li><a href="moderndesk3d.html">moderndesk3d.html</a></li>
-  <li><a href="Multi-Agent-Ontoverse.html">Multi-Agent-Ontoverse.html</a></li>
-  <li><a href="multilayercombinedagent.html">multilayercombinedagent.html</a></li>
-  <li><a href="multimodalfusion.html">multimodalfusion.html</a></li>
-  <li><a href="mvm.html">mvm.html</a></li>
-  <li><a href="navgen.html">navgen.html</a></li>
-  <li><a href="Nebula-Frontier.html">Nebula-Frontier.html</a></li>
-  <li><a href="NeonBioOS/index.html">NeonBioOS/index.html</a></li>
-  <li><a href="neuralnetworkplayground.html">neuralnetworkplayground.html</a></li>
-  <li><a href="Neuro-Visual-Synth-Lab.html">Neuro-Visual-Synth-Lab.html</a></li>
-  <li><a href="NeuroForge.html">NeuroForge.html</a></li>
-  <li><a href="NeuroGeniusX.html">NeuroGeniusX.html</a></li>
-  <li><a href="neuropharmacology_multidrug_brain_simulator.html">neuropharmacology_multidrug_brain_simulator.html</a></li>
-  <li><a href="NeuroPulse.html">NeuroPulse.html</a></li>
-  <li><a href="NeuroSplatAdaptiveFieldLab.html">NeuroSplatAdaptiveFieldLab.html</a></li>
-  <li><a href="NEUROWEAVE.html">NEUROWEAVE.html</a></li>
-  <li><a href="News%20Page%20April.html">News Page April.html</a></li>
-  <li><a href="nexus-local.html">nexus-local.html</a></li>
-  <li><a href="nexus.html">nexus.html</a></li>
-  <li><a href="Notes.html">Notes.html</a></li>
-  <li><a href="oddity-lab-advanced-sensory-agent-68656.html">oddity-lab-advanced-sensory-agent-68656.html</a></li>
-  <li><a href="oddity-lab-echo2-agent-mic-4242.html">oddity-lab-echo2-agent-mic-4242.html</a></li>
-  <li><a href="odity.html">odity.html</a></li>
-  <li><a href="old-quan-frac.html">old-quan-frac.html</a></li>
-  <li><a href="online-slicer.html">online-slicer.html</a></li>
-  <li><a href="open.html">open.html</a></li>
-  <li><a href="OpenDocs.html">OpenDocs.html</a></li>
-  <li><a href="OpenSheets.html">OpenSheets.html</a></li>
-  <li><a href="opensupplement.html">opensupplement.html</a></li>
-  <li><a href="other/extension.html">other/extension.html</a></li>
-  <li><a href="other/icon.html">other/icon.html</a></li>
-  <li><a href="other/options.html">other/options.html</a></li>
-  <li><a href="outboundtraffic.html">outboundtraffic.html</a></li>
-  <li><a href="pagemaker.html">pagemaker.html</a></li>
-  <li><a href="petrichor_v3/index.html">petrichor_v3/index.html</a></li>
-  <li><a href="Phone-case.html">Phone-case.html</a></li>
-  <li><a href="pip-audio.html">pip-audio.html</a></li>
-  <li><a href="PixelArtAni.html">PixelArtAni.html</a></li>
-  <li><a href="plantsim.html">plantsim.html</a></li>
-  <li><a href="plugin.html">plugin.html</a></li>
-  <li><a href="policy.html">policy.html</a></li>
-  <li><a href="posts%20beta.html">posts beta.html</a></li>
-  <li><a href="posts-beta.html">posts-beta.html</a></li>
-  <li><a href="privacy.html">privacy.html</a></li>
-  <li><a href="Project%20Data/PROJECT%201X4G.html">Project Data/PROJECT 1X4G.html</a></li>
-  <li><a href="Project%20Data/sim.html">Project Data/sim.html</a></li>
-  <li><a href="Project-1X4G-paper2026-v2-final.html">Project-1X4G-paper2026-v2-final.html</a></li>
-  <li><a href="PROJECT1X4G-PAPER2025.html">PROJECT1X4G-PAPER2025.html</a></li>
-  <li><a href="projectlist.html">projectlist.html</a></li>
-  <li><a href="protienFold.html">protienFold.html</a></li>
-  <li><a href="pynocode.html">pynocode.html</a></li>
-  <li><a href="quantum-neuralsimulation.html">quantum-neuralsimulation.html</a></li>
-  <li><a href="quantum-nexus.html">quantum-nexus.html</a></li>
-  <li><a href="QuantumDreamWeaver.html">QuantumDreamWeaver.html</a></li>
-  <li><a href="QuantumDreamWeaver-Compact.html">QuantumDreamWeaver-Compact.html</a></li>
-  <li><a href="quantumsim.html">quantumsim.html</a></li>
-  <li><a href="random-terrain.html">random-terrain.html</a></li>
-  <li><a href="rendering/3DNeuralRenderingVisualization.html">rendering/3DNeuralRenderingVisualization.html</a></li>
-  <li><a href="rendering/neural-physics.html">rendering/neural-physics.html</a></li>
-  <li><a href="rendering/neuralnet-texture-gen.html">rendering/neuralnet-texture-gen.html</a></li>
-  <li><a href="rendering/NeuralNoiseShape3D.html">rendering/NeuralNoiseShape3D.html</a></li>
-  <li><a href="rendering/NeuralShapeForge.html">rendering/NeuralShapeForge.html</a></li>
-  <li><a href="Reship%20Request%20Email%20%28standalone%29.html">Reship Request Email (standalone).html</a></li>
-  <li><a href="resistor.html">resistor.html</a></li>
-  <li><a href="Ribbonbar.html">Ribbonbar.html</a></li>
-  <li><a href="rotary.html">rotary.html</a></li>
-  <li><a href="RSI/index.html">RSI/index.html</a></li>
-  <li><a href="scan/index.html">scan/index.html</a></li>
-  <li><a href="scrollbargen.html">scrollbargen.html</a></li>
-  <li><a href="semantic-Telemetry.html">semantic-Telemetry.html</a></li>
-  <li><a href="SEO-page.html">SEO-page.html</a></li>
-  <li><a href="SequenceSynthesizer.html">SequenceSynthesizer.html</a></li>
-  <li><a href="Singularity_Protocol.html">Singularity_Protocol.html</a></li>
-  <li><a href="sitemaps/sitemap.html">sitemaps/sitemap.html</a></li>
-  <li><a href="Slow.html">Slow.html</a></li>
-  <li><a href="Stable_diamandBETA.html">Stable_diamandBETA.html</a></li>
-  <li><a href="standard-ev.html">standard-ev.html</a></li>
-  <li><a href="Stresstest.html">Stresstest.html</a></li>
-  <li><a href="subscriptionremider.html">subscriptionremider.html</a></li>
-  <li><a href="sun.html">sun.html</a></li>
-  <li><a href="SWN/StarWarsNuggets.html">SWN/StarWarsNuggets.html</a></li>
-  <li><a href="Taskmanager.html">Taskmanager.html</a></li>
-  <li><a href="terms.html">terms.html</a></li>
-  <li><a href="testbeta310125.html">testbeta310125.html</a></li>
-  <li><a href="texturemaptester.html">texturemaptester.html</a></li>
-  <li><a href="ThermalFlowLab.html">ThermalFlowLab.html</a></li>
-  <li><a href="threejslab.html">threejslab.html</a></li>
-  <li><a href="Tkinter%20examples.html">Tkinter examples.html</a></li>
-  <li><a href="tpu.html">tpu.html</a></li>
-  <li><a href="two-soma.html">two-soma.html</a></li>
-  <li><a href="unicodeaudiovisulizer.html">unicodeaudiovisulizer.html</a></li>
-  <li><a href="unit-tracker.html">unit-tracker.html</a></li>
-  <li><a href="visual-refactor.html">visual-refactor.html</a></li>
-  <li><a href="voinovichquest/index.html">voinovichquest/index.html</a></li>
-  <li><a href="waybackmachinepetition.html">waybackmachinepetition.html</a></li>
-  <li><a href="weatherai.html">weatherai.html</a></li>
-  <li><a href="web-database.html">web-database.html</a></li>
-  <li><a href="webmaya.html">webmaya.html</a></li>
-  <li><a href="website-compare.html">website-compare.html</a></li>
-  <li><a href="winclone.html">winclone.html</a></li>
-  <li><a href="WIP.html">WIP.html</a></li>
-  <li><a href="Work.html">Work.html</a></li>
-  <li><a href="YoutubeChannels.html">YoutubeChannels.html</a></li>
+  <li><a href="22.html" data-topic="archive">22.html</a></li>
+  <li><a href="3dhybridv4.html" data-topic="science" data-alias="Advanced 3D Animal Simulation">3dhybridv4.html</a></li>
+  <li><a href="3dhybridv5.html" data-topic="science" data-alias="EvoSim 5.0: Experimental Ecological Digital Twin">3dhybridv5.html</a></li>
+  <li><a href="3dmarketplace.html" data-topic="design" data-alias="3D Model Marketplace">3dmarketplace.html</a></li>
+  <li><a href="3dquote.html" data-topic="design" data-alias="3D Model Quote">3dquote.html</a></li>
+  <li><a href="3dvisuals.html" data-topic="design" data-alias="Enhanced 3D Visual Looping Animation - Advanced">3dvisuals.html</a></li>
+  <li><a href="404.html" data-topic="archive">404.html</a></li>
+  <li><a href="5g-datasharing.html" data-topic="physics" data-alias="Interactive Connectivity Token Architecture">5g-datasharing.html</a></li>
+  <li><a href="AETERNAG3.html" data-topic="physics" data-alias="AETERNA HYBRID-MAG · G3 APEX">AETERNAG3.html</a></li>
+  <li><a href="agents/interactive-agents.html" data-topic="ai" data-alias="Advanced Playable Multi-Agent Ecosystem">agents/interactive-agents.html</a></li>
+  <li><a href="ai-animationgen.html" data-topic="ai" data-alias="Scrolling Neural Network Animation Generator">ai-animationgen.html</a></li>
+  <li><a href="ai-quiz.html" data-topic="games" data-alias="Advanced AI Topics Quiz Game">ai-quiz.html</a></li>
+  <li><a href="Aichathelp.html" data-topic="ai" data-alias="Advanced Public API Chat Widget">Aichathelp.html</a></li>
+  <li><a href="AIDemon.html" data-topic="ai" data-alias="AI Demon Lab — Local-First Research Playground">AIDemon.html</a></li>
+  <li><a href="aitrainer.html" data-topic="ai" data-alias="Advanced Chatbot (Full Fix)">aitrainer.html</a></li>
+  <li><a href="Algorithmpatterngeneration.html" data-topic="sound" data-alias="Unified Pattern Fusion Nexus">Algorithmpatterngeneration.html</a></li>
+  <li><a href="amazon-affiliate.html" data-topic="archive">amazon-affiliate.html</a></li>
+  <li><a href="androidclone.html" data-topic="tools" data-alias="NovaDroid Web OS 2026 Ultra">androidclone.html</a></li>
+  <li><a href="Animation-Builder.html" data-topic="design" data-alias="Animation Builder V5 — Film Studio">Animation-Builder.html</a></li>
+  <li><a href="APP-TRANSLATOR.html" data-topic="tools">APP-TRANSLATOR.html</a></li>
+  <li><a href="ar-expeirence.html" data-topic="design" data-alias="AR Fire Lab V9.0">ar-expeirence.html</a></li>
+  <li><a href="armnervesim.html" data-topic="science" data-alias="Arm Nerve Simulation">armnervesim.html</a></li>
+  <li><a href="ATS.html" data-topic="tools" data-alias="Advanced ATS DOCX Compliance Lab">ATS.html</a></li>
+  <li><a href="atsmax.html" data-topic="tools" data-alias="Advanced Next‑Gen ATS for DOCX">atsmax.html</a></li>
+  <li><a href="Audiolab.html" data-topic="sound" data-alias="Adaptive Brain-Stim Lab">Audiolab.html</a></li>
+  <li><a href="AutoClicker.html" data-topic="tools">AutoClicker.html</a></li>
+  <li><a href="autounwrap.html" data-topic="design" data-alias="Advanced 3D UV Toolkit v3">autounwrap.html</a></li>
+  <li><a href="aux.html" data-topic="sound">aux.html</a></li>
+  <li><a href="beta-evo-net.html" data-topic="ai" data-alias="Advanced Evolutionary Agent Simulation">beta-evo-net.html</a></li>
+  <li><a href="beta-index.html" data-topic="archive">beta-index.html</a></li>
+  <li><a href="beta-port/index.html" data-topic="archive">beta-port/index.html</a></li>
+  <li><a href="BETA.html" data-topic="archive">BETA.html</a></li>
+  <li><a href="Beta/index.html" data-topic="archive">Beta/index.html</a></li>
+  <li><a href="Beta/PageList.html" data-topic="archive">Beta/PageList.html</a></li>
+  <li><a href="beta12.html" data-topic="archive">beta12.html</a></li>
+  <li><a href="betaanimalsim.html" data-topic="science" data-alias="Advanced 3D Animal Simulation Environment">betaanimalsim.html</a></li>
+  <li><a href="BetaAwareEnvoAgents.html" data-topic="ai" data-alias="Chrono-Gravity Learning Box">BetaAwareEnvoAgents.html</a></li>
+  <li><a href="bioexplorer.html" data-topic="science" data-alias="Kai9987kai BioExplorer v3">bioexplorer.html</a></li>
+  <li><a href="biolab/index.html" data-topic="science" data-alias="BIOLAB - Reproducible Computational Biology Sandbox">biolab/index.html</a></li>
+  <li><a href="Biosphere.html" data-topic="science" data-alias="Advanced Biosphere Simulation Platform">Biosphere.html</a></li>
+  <li><a href="black3.0_leafinjection.html" data-topic="science" data-alias="BLACK 3.0 Leaf Injection Simulator">black3.0_leafinjection.html</a></li>
+  <li><a href="blog/blog.html" data-topic="archive" data-alias="kai9987kai Blog Lab">blog/blog.html</a></li>
+  <li><a href="blog/post-1.html" data-topic="archive" data-alias="Building a Stronger Online Identity for kai9987kai">blog/post-1.html</a></li>
+  <li><a href="blog/post-2.html" data-topic="archive" data-alias="Designing Better 3D Printing Tools for the Ender Workflow">blog/post-2.html</a></li>
+  <li><a href="blog/post-3.html" data-topic="archive" data-alias="Turning a Browser Game into a Portfolio-Ready Prototype">blog/post-3.html</a></li>
+  <li><a href="blog/post-4.html" data-topic="archive" data-alias="Three.js Lab Notes: Scenes, Cameras, Polish and Performance">blog/post-4.html</a></li>
+  <li><a href="blog/post-5.html" data-topic="archive" data-alias="AI Tool Experiments That Feel Like Creative Instruments">blog/post-5.html</a></li>
+  <li><a href="blog/post.html" data-topic="archive" data-alias="The kai9987kai Blog Lab">blog/post.html</a></li>
+  <li><a href="blue_lotus_fermentation_simulator.html" data-topic="science" data-alias="Blue Lotus Fermentation Chemistry Simulator">blue_lotus_fermentation_simulator.html</a></li>
+  <li><a href="Botevolab.html" data-topic="ai" data-alias="Neuroevolution Research Lab">Botevolab.html</a></li>
+  <li><a href="boxingai.html" data-topic="ai" data-alias="Advanced Boxing Analytics Simulator">boxingai.html</a></li>
+  <li><a href="BrowserScanner.html" data-topic="tools" data-alias="Browser &amp; OS Detection Tool Pro">BrowserScanner.html</a></li>
+  <li><a href="BU/Biggest%20Unicode.html" data-topic="tools" data-alias="Kai9987kai - Biggest Unicode list">BU/Biggest Unicode.html</a></li>
+  <li><a href="CanvasEcoSiM.html" data-topic="science" data-alias="Open-Ended Ecosystem ALife Lab">CanvasEcoSiM.html</a></li>
+  <li><a href="cardrop.html" data-topic="games" data-alias="Advanced Block Car Builder Game">cardrop.html</a></li>
+  <li><a href="catmonk/index.html" data-topic="ai" data-alias="Cat, Dog or Monkey AI">catmonk/index.html</a></li>
+  <li><a href="CausalTrace.html" data-topic="ai" data-alias="CausalTrace Lab v0.7">CausalTrace.html</a></li>
+  <li><a href="chat.html" data-topic="ai" data-alias="ChatGPT Conversation Archive">chat.html</a></li>
+  <li><a href="chatbot-Research.html" data-topic="ai" data-alias="Advanced Chatbot Research Hybrid v2.5">chatbot-Research.html</a></li>
+  <li><a href="chatbotlow.html" data-topic="ai" data-alias="NeuroAdaptive Chat Lab v5.2">chatbotlow.html</a></li>
+  <li><a href="chatbotmax.html" data-topic="ai" data-alias="NeuroAdaptive Chat Lab v7">chatbotmax.html</a></li>
+  <li><a href="Chatemo.html" data-topic="ai" data-alias="Normal Conversation Chat">Chatemo.html</a></li>
+  <li><a href="Christmas/COUNTDOWN.html" data-topic="games" data-alias="kai9987kai - Christmas countdown">Christmas/COUNTDOWN.html</a></li>
+  <li><a href="CIFAR-100.html" data-topic="ai" data-alias="CIFAR-100 ONNX Predictor">CIFAR-100.html</a></li>
+  <li><a href="Citadel.html" data-topic="design" data-alias="Citadel // Interactive 3D Fortress">Citadel.html</a></li>
+  <li><a href="clay_ios.html" data-topic="tools" data-alias="ClayOS 18 — Hand-Sculpted iOS Simulation">clay_ios.html</a></li>
+  <li><a href="CodeCompacter.html" data-topic="tools" data-alias="Quantum HTML Optimizer">CodeCompacter.html</a></li>
+  <li><a href="college-work.html" data-topic="archive">college-work.html</a></li>
+  <li><a href="College/index.html" data-topic="archive">College/index.html</a></li>
+  <li><a href="colourcube.html" data-topic="design" data-alias="Chromatic Cube Studio · RGB Color Explorer">colourcube.html</a></li>
+  <li><a href="colourwordsearch.html" data-topic="games" data-alias="Colour Reveal · Word Search V5">colourwordsearch.html</a></li>
+  <li><a href="compressedindexbeta.html" data-topic="archive">compressedindexbeta.html</a></li>
+  <li><a href="Creative%20Canvas%20Pro.html" data-topic="design">Creative Canvas Pro.html</a></li>
+  <li><a href="cretatepost.html" data-topic="tools" data-alias="Posts Studio Pro">cretatepost.html</a></li>
+  <li><a href="dashboard.html" data-topic="archive" data-alias="Account Dashboard">dashboard.html</a></li>
+  <li><a href="DIAMOND-SIM-FLY/diamond-nexus.html" data-topic="ai" data-alias="DIAMOND NEXUS">DIAMOND-SIM-FLY/diamond-nexus.html</a></li>
+  <li><a href="DIAMOND-SIM-FLY/fly-diamond-nexus.html" data-topic="ai" data-alias="Fly-Diamond Nexus">DIAMOND-SIM-FLY/fly-diamond-nexus.html</a></li>
+  <li><a href="DIAMOND-SIM-FLY/index.html" data-topic="ai" data-alias="DIAMOND SIM · Worlds worth exploring">DIAMOND-SIM-FLY/index.html</a></li>
+  <li><a href="DIAMOND-SIM-FLY/worldlab.html" data-topic="ai" data-alias="World Lab 3 · DIAMOND SIM">DIAMOND-SIM-FLY/worldlab.html</a></li>
+  <li><a href="DIAMOND-Simulation.html" data-topic="ai" data-alias="DIAMOND NEXUS">DIAMOND-Simulation.html</a></li>
+  <li><a href="diamond/main.html" data-topic="ai" data-alias="DIAMOND-Inspired World Model Lab">diamond/main.html</a></li>
+  <li><a href="diamond_neural.html" data-topic="ai" data-alias="DIAMOND Simulation with Q-Learning and Neural Network Agents">diamond_neural.html</a></li>
+  <li><a href="digital_lab_os_2026_observatory.html" data-topic="archive">digital_lab_os_2026_observatory.html</a></li>
+  <li><a href="dna.html" data-topic="science" data-alias="Advanced DNA Double Helix Visualizer">dna.html</a></li>
+  <li><a href="doorbellsim.html" data-topic="physics" data-alias="Universal Doorbell Lab v4.2 Research Edition">doorbellsim.html</a></li>
+  <li><a href="DreamWeaver.html" data-topic="sound" data-alias="Quantum Dream Weaver v4.0">DreamWeaver.html</a></li>
+  <li><a href="dual-networks.html" data-topic="ai" data-alias="Multi-Agent Advanced Evolutionary Simulation">dual-networks.html</a></li>
+  <li><a href="echodecoder.html" data-topic="games" data-alias="EchoGlitch Riddle Decoder™ Advanced">echodecoder.html</a></li>
+  <li><a href="ecosim7.html" data-topic="science" data-alias="EcoSim v7: Open-Ended Ecology Lab">ecosim7.html</a></li>
+  <li><a href="Ecosimenv.html" data-topic="science" data-alias="Virtual Eco-World">Ecosimenv.html</a></li>
+  <li><a href="email%20bomber/email%20bomber.html" data-topic="tools">email bomber/email bomber.html</a></li>
+  <li><a href="envocar.html" data-topic="science" data-alias="EcoEvolution Lab">envocar.html</a></li>
+  <li><a href="EvoBlob.html" data-topic="science" data-alias="Hyper EvoBlob Simulation">EvoBlob.html</a></li>
+  <li><a href="evolab.html" data-topic="science" data-alias="Evolution Lab">evolab.html</a></li>
+  <li><a href="Evolutionary-EcosystemSimulation.html" data-topic="science">Evolutionary-EcosystemSimulation.html</a></li>
+  <li><a href="evosite.html" data-topic="tools" data-alias="Evolutionary Site Lab">evosite.html</a></li>
+  <li><a href="Evolution-Studio.html" data-topic="science" data-alias="Stick Figure Alive">Evolution-Studio.html</a></li>
+  <li><a href="extrapong/index.html" data-topic="games" data-alias="Neon Rally">extrapong/index.html</a></li>
+  <li><a href="Family.html" data-topic="archive" data-alias="Scholey-Belk Family Military History Archive">Family.html</a></li>
+  <li><a href="flappy-bird-clone.html" data-topic="games" data-alias="Neo Flap">flappy-bird-clone.html</a></li>
+  <li><a href="flappychicken.html" data-topic="games">flappychicken.html</a></li>
+  <li><a href="Flipper_One_Standalone_Simulator.html" data-topic="physics" data-alias="FLIPPER ONE">Flipper_One_Standalone_Simulator.html</a></li>
+  <li><a href="FontLabOnline.html" data-topic="design" data-alias="Font Lab - Typography Research Playground">FontLabOnline.html</a></li>
+  <li><a href="fractalAgents.html" data-topic="ai" data-alias="Hybrid Fractal RL Observatory v3">fractalAgents.html</a></li>
+  <li><a href="gcode-random.html" data-topic="physics" data-alias="Safe Random G-code Generator">gcode-random.html</a></li>
+  <li><a href="gearboxes/Simulation1.html" data-topic="physics" data-alias="Ultra-Realistic Miniature Gearbox Simulation">gearboxes/Simulation1.html</a></li>
+  <li><a href="gearboxes/Simulation2-DynamicFEA.html" data-topic="physics" data-alias="3D Gearbox Stress &amp; Torque Simulation">gearboxes/Simulation2-DynamicFEA.html</a></li>
+  <li><a href="gearboxes/Simulation3-heavylift.html" data-topic="physics" data-alias="Advanced Multi-Stage Elevator Hoist">gearboxes/Simulation3-heavylift.html</a></li>
+  <li><a href="gearboxes/simulation4-wormdrive.html" data-topic="physics" data-alias="Industrial Worm Drive &amp; Conveyor Simulator">gearboxes/simulation4-wormdrive.html</a></li>
+  <li><a href="gearboxes/Simulation5-asynchronousclutch.html" data-topic="physics" data-alias="Asynchronous Dual-Clutch Transmission">gearboxes/Simulation5-asynchronousclutch.html</a></li>
+  <li><a href="genisis-studio-ext.html" data-topic="ai" data-alias="NeuroGenius X - Experimental Cognitive Architecture Lab">genisis-studio-ext.html</a></li>
+  <li><a href="giraffe_enclosure_realistic.html" data-topic="science" data-alias="Realistic 3D Giraffe Enclosure">giraffe_enclosure_realistic.html</a></li>
+  <li><a href="github_pages_chat/index.html" data-topic="ai" data-alias="Champion Chat (Static)">github_pages_chat/index.html</a></li>
+  <li><a href="GutLining-Sim.html" data-topic="science" data-alias="Gut Lining Interaction Simulator">GutLining-Sim.html</a></li>
+  <li><a href="hardwaretools.html" data-topic="physics" data-alias="Browser Hardware Tools Pro">hardwaretools.html</a></li>
+  <li><a href="highmode.html" data-topic="ai" data-alias="Advanced Evolutionary Agent Simulation">highmode.html</a></li>
+  <li><a href="highmodel.html" data-topic="ai" data-alias="Actively Improving AI Chatbot">highmodel.html</a></li>
+  <li><a href="history-timeline.html" data-topic="archive" data-alias="Historical Timeline Research Studio">history-timeline.html</a></li>
+  <li><a href="hivemind.html" data-topic="science" data-alias="EcoSim v4: The Ultimate Hybrid">hivemind.html</a></li>
+  <li><a href="html-webpreviews.html" data-topic="tools" data-alias="Nova HTML Lab">html-webpreviews.html</a></li>
+  <li><a href="HtmlGridLayout-Generator.html" data-topic="tools" data-alias="Interactive Grid Builder Pro">HtmlGridLayout-Generator.html</a></li>
+  <li><a href="htmlopt.html" data-topic="tools" data-alias="Event Horizon V5 · Guarded HTML Optimizer">htmlopt.html</a></li>
+  <li><a href="htmlsavsandpreview.html" data-topic="tools" data-alias="Advanced HTML Sandbox Viewer">htmlsavsandpreview.html</a></li>
+  <li><a href="Hybrid-Computing-Project-1X4G.html" data-topic="physics" data-alias="Project 1X4G">Hybrid-Computing-Project-1X4G.html</a></li>
+  <li><a href="hybrid-intel-studio.html" data-topic="ai" data-alias="PROJECT 1X4G v6">hybrid-intel-studio.html</a></li>
+  <li><a href="Hybrid-Super-Brain-Simulation.html" data-topic="ai" data-alias="PROJECT 1X4G">Hybrid-Super-Brain-Simulation.html</a></li>
+  <li><a href="hybridagent-nov.html" data-topic="ai" data-alias="EvoSim 2.0: Genetics, States &amp; Shaders">hybridagent-nov.html</a></li>
+  <li><a href="HYPERION-20_Standalone_Simulator.html" data-topic="physics" data-alias="HYPERION-20">HYPERION-20_Standalone_Simulator.html</a></li>
+  <li><a href="Illusions.html" data-topic="sound" data-alias="Advanced Illusion Engine V2">Illusions.html</a></li>
+  <li><a href="index.html" data-topic="archive">index.html</a></li>
+  <li><a href="index_files/905116.html" data-topic="archive">index_files/905116.html</a></li>
+  <li><a href="index_files/ads.html" data-topic="archive">index_files/ads.html</a></li>
+  <li><a href="index_files/comments.html" data-topic="archive">index_files/comments.html</a></li>
+  <li><a href="index_files/saved_resource%281%29.html" data-topic="archive">index_files/saved_resource(1).html</a></li>
+  <li><a href="index_files/saved_resource.html" data-topic="archive">index_files/saved_resource.html</a></li>
+  <li><a href="index_files/xd_arbiter.html" data-topic="archive">index_files/xd_arbiter.html</a></li>
+  <li><a href="index_files/zrt_lookup.html" data-topic="archive">index_files/zrt_lookup.html</a></li>
+  <li><a href="Infinitescroll.html" data-topic="sound" data-alias="Infinite Unicode Safari V3">Infinitescroll.html</a></li>
+  <li><a href="innvoativeplantsim.html" data-topic="science" data-alias="Frontier Plant Growth Simulation">innvoativeplantsim.html</a></li>
+  <li><a href="inspired.html" data-topic="archive" data-alias="Inspired Nexus">inspired.html</a></li>
+  <li><a href="interactive-canvas.html" data-topic="design" data-alias="Advanced Interactive Canvas">interactive-canvas.html</a></li>
+  <li><a href="interactive-heart.html" data-topic="science" data-alias="Dr. Cardio Pro Evolved v4.0 — Offline Cardiovascular Simulation Laboratory">interactive-heart.html</a></li>
+  <li><a href="Interactivev5.html" data-topic="sound" data-alias="Advanced Interactive Simulation Environment">Interactivev5.html</a></li>
+  <li><a href="invisible-message.html" data-topic="tools" data-alias="Invisible Unicode Lab Pro v2.2">invisible-message.html</a></li>
+  <li><a href="invisible-zalgo.html" data-topic="tools" data-alias="U+2800 Zalgo Generator">invisible-zalgo.html</a></li>
+  <li><a href="InvisibleText.html" data-topic="tools" data-alias="StegoBidi: Advanced Invisible Text Encoder/Decoder Lab">InvisibleText.html</a></li>
+  <li><a href="iphone-compare.html" data-topic="tools" data-alias="All iPhones">iphone-compare.html</a></li>
+  <li><a href="kai9987kai_digital_lab_blueprint.html" data-topic="archive">kai9987kai_digital_lab_blueprint.html</a></li>
+  <li><a href="KaiLab_SignalForge.html" data-topic="sound">KaiLab_SignalForge.html</a></li>
+  <li><a href="keycoach.html" data-topic="games" data-alias="KeyCoach v5">keycoach.html</a></li>
+  <li><a href="Labyrinth.html" data-topic="games" data-alias="Cognitive Labyrinth v4 — Adaptive Reflection Maze">Labyrinth.html</a></li>
+  <li><a href="LegoCadModel.html" data-topic="design" data-alias="Instructions for New Model.ldr">LegoCadModel.html</a></li>
+  <li><a href="lift_gearbox_diagram.html" data-topic="physics" data-alias="Hybrid Lift Gearbox Workbench">lift_gearbox_diagram.html</a></li>
+  <li><a href="LLMTrainingStudio.html" data-topic="ai" data-alias="LLM Studio: Transformers.js Edition">LLMTrainingStudio.html</a></li>
+  <li><a href="LocalAI.html" data-topic="ai" data-alias="Enhanced AI Interface">LocalAI.html</a></li>
+  <li><a href="localstorage.html" data-topic="tools" data-alias="Local File Vault">localstorage.html</a></li>
+  <li><a href="lockedpage.html" data-topic="archive" data-alias="Ultra Locked Kiosk Page">lockedpage.html</a></li>
+  <li><a href="login.html" data-topic="archive" data-alias="Login &amp; Sign Up Pro">login.html</a></li>
+  <li><a href="magnesithea_viewer.html" data-topic="science" data-alias="Mg(L-theaninate)(ascorbate)·2H₂O">magnesithea_viewer.html</a></li>
+  <li><a href="makeai.html" data-topic="ai">makeai.html</a></li>
+  <li><a href="mangocurry.html" data-topic="archive" data-alias="Mango Chicken 🍗🥭">mangocurry.html</a></li>
+  <li><a href="Marsgbsim.html" data-topic="physics" data-alias="Mars Gearbox Simulator">Marsgbsim.html</a></li>
+  <li><a href="mathwavevisuals.html" data-topic="sound" data-alias="Advanced Math Sandbox Visualizer">mathwavevisuals.html</a></li>
+  <li><a href="maze.html" data-topic="games" data-alias="Advanced Maze Generator">maze.html</a></li>
+  <li><a href="mazesolve.html" data-topic="games" data-alias="Maze Forge Studio">mazesolve.html</a></li>
+  <li><a href="MCPCMS.html" data-topic="science" data-alias="RespiDx Research Studio v3 — Respiratory Pattern Explorer">MCPCMS.html</a></li>
+  <li><a href="MED/Window%20into%20the%20past%20project_files/header.htm" data-topic="archive">MED/Window into the past project_files/header.htm</a></li>
+  <li><a href="MED/Window-past-project.htm" data-topic="archive" data-alias="Window into the Past Project">MED/Window-past-project.htm</a></li>
+  <li><a href="Medieval-Dining-Hall--Project.html" data-topic="design">Medieval-Dining-Hall--Project.html</a></li>
+  <li><a href="Mega%20sad%20kipper%20page.html" data-topic="archive" data-alias="Mega Sad Kipper">Mega sad kipper page.html</a></li>
+  <li><a href="meta-auto.html" data-topic="tools">meta-auto.html</a></li>
+  <li><a href="mindscapes.html" data-topic="science" data-alias="Echoes of Thought — Advanced Mindscape Studio">mindscapes.html</a></li>
+  <li><a href="Minecraft%20maps/index.html" data-topic="games" data-alias="Minecraft Maps">Minecraft maps/index.html</a></li>
+  <li><a href="moderndesk3d.html" data-topic="design">moderndesk3d.html</a></li>
+  <li><a href="Multi-Agent-Ontoverse.html" data-topic="ai" data-alias="Evolutionary Agent Simulation">Multi-Agent-Ontoverse.html</a></li>
+  <li><a href="multilayercombinedagent.html" data-topic="ai" data-alias="Enhanced Multi-Agent Environmental Simulation">multilayercombinedagent.html</a></li>
+  <li><a href="multimodalfusion.html" data-topic="ai" data-alias="Enhanced AI Interface Ultra v4">multimodalfusion.html</a></li>
+  <li><a href="mvm.html" data-topic="science" data-alias="GENOME-OS v6.0 — Adaptive Epigenetics Research Lab">mvm.html</a></li>
+  <li><a href="navgen.html" data-topic="tools" data-alias="Advanced Navigation Generator Pro">navgen.html</a></li>
+  <li><a href="Nebula-Frontier.html" data-topic="games" data-alias="Nebula Frontier 2.0">Nebula-Frontier.html</a></li>
+  <li><a href="NeonBioOS/index.html" data-topic="science" data-alias="Neon Bio-OS">NeonBioOS/index.html</a></li>
+  <li><a href="neuralnetworkplayground.html" data-topic="ai" data-alias="Neural Network Playground Pro">neuralnetworkplayground.html</a></li>
+  <li><a href="Neuro-Visual-Synth-Lab.html" data-topic="sound">Neuro-Visual-Synth-Lab.html</a></li>
+  <li><a href="NeuroForge.html" data-topic="ai">NeuroForge.html</a></li>
+  <li><a href="NeuroGeniusX.html" data-topic="ai" data-alias="NeuroGenius X v4">NeuroGeniusX.html</a></li>
+  <li><a href="neuropharmacology_multidrug_brain_simulator.html" data-topic="science" data-alias="Multisystem Neuropharmacology Sandbox">neuropharmacology_multidrug_brain_simulator.html</a></li>
+  <li><a href="NeuroPulse.html" data-topic="science" data-alias="NeuroPulse CableLab — Multi-Compartment HH + NeuroProtocol DSL + CSV Export">NeuroPulse.html</a></li>
+  <li><a href="NeuroSplatAdaptiveFieldLab.html" data-topic="design" data-alias="NeuroSplat">NeuroSplatAdaptiveFieldLab.html</a></li>
+  <li><a href="NEUROWEAVE.html" data-topic="science" data-alias="NEUROWEAVE LAB">NEUROWEAVE.html</a></li>
+  <li><a href="News%20Page%20April.html" data-topic="archive">News Page April.html</a></li>
+  <li><a href="nexus-local.html" data-topic="ai" data-alias="NEXUS">nexus-local.html</a></li>
+  <li><a href="nexus.html" data-topic="physics" data-alias="Quantum Nexus v5.5 - Advanced Neural Interface Enhanced">nexus.html</a></li>
+  <li><a href="Notes.html" data-topic="tools" data-alias="Advanced Enhanced Notes">Notes.html</a></li>
+  <li><a href="oddity-lab-advanced-sensory-agent-68656.html" data-topic="ai" data-alias="ODDITY LAB">oddity-lab-advanced-sensory-agent-68656.html</a></li>
+  <li><a href="oddity-lab-echo2-agent-mic-4242.html" data-topic="ai" data-alias="ODDITY LAB">oddity-lab-echo2-agent-mic-4242.html</a></li>
+  <li><a href="odity.html" data-topic="ai" data-alias="ODDITY LAB 2.0 — Synthetic Connectome Research Sandbox">odity.html</a></li>
+  <li><a href="old-quan-frac.html" data-topic="physics" data-alias="Quantum-Fractal Nexus - Single Script Fixed">old-quan-frac.html</a></li>
+  <li><a href="online-slicer.html" data-topic="design">online-slicer.html</a></li>
+  <li><a href="open.html" data-topic="tools" data-alias="Desktop App Launcher">open.html</a></li>
+  <li><a href="OpenDocs.html" data-topic="tools" data-alias="NeuraWord Next">OpenDocs.html</a></li>
+  <li><a href="OpenSheets.html" data-topic="tools" data-alias="Advanced Spreadsheet Pro">OpenSheets.html</a></li>
+  <li><a href="opensupplement.html" data-topic="science" data-alias="Supplement Intelligence Engine Pro">opensupplement.html</a></li>
+  <li><a href="other/extension.html" data-topic="tools">other/extension.html</a></li>
+  <li><a href="other/icon.html" data-topic="tools" data-alias="Star Wars Nuggets Search Tool">other/icon.html</a></li>
+  <li><a href="other/options.html" data-topic="tools" data-alias="Star Wars Nuggets Search Tool Options">other/options.html</a></li>
+  <li><a href="outboundtraffic.html" data-topic="tools" data-alias="Innovate · Improve · Advance">outboundtraffic.html</a></li>
+  <li><a href="pagemaker.html" data-topic="tools" data-alias="Ultimate Advanced Page Builder Plus">pagemaker.html</a></li>
+  <li><a href="petrichor_v3/index.html" data-topic="science" data-alias="Petrichor Lab v3 – Bio-Atmospheric Synth">petrichor_v3/index.html</a></li>
+  <li><a href="Phone-case.html" data-topic="design" data-alias="Advanced Phone Outline Generator">Phone-case.html</a></li>
+  <li><a href="pip-audio.html" data-topic="sound" data-alias="Advanced Media Picture-in-Picture Studio">pip-audio.html</a></li>
+  <li><a href="PixelArtAni.html" data-topic="design" data-alias="Advanced Sub-Pixel Rendering Animation">PixelArtAni.html</a></li>
+  <li><a href="plantsim.html" data-topic="science" data-alias="Enhanced Plant Growth Simulation">plantsim.html</a></li>
+  <li><a href="plugin.html" data-topic="tools" data-alias="Advanced HTML Generator Studio">plugin.html</a></li>
+  <li><a href="policy.html" data-topic="archive">policy.html</a></li>
+  <li><a href="posts%20beta.html" data-topic="archive">posts beta.html</a></li>
+  <li><a href="posts-beta.html" data-topic="archive">posts-beta.html</a></li>
+  <li><a href="privacy.html" data-topic="archive" data-alias="Privacy Policy">privacy.html</a></li>
+  <li><a href="Project%20Data/PROJECT%201X4G.html" data-topic="physics" data-alias="PROJECT 1X4G">Project Data/PROJECT 1X4G.html</a></li>
+  <li><a href="Project%20Data/sim.html" data-topic="ai" data-alias="PROJECT 1X4G Super Brain Simulation">Project Data/sim.html</a></li>
+  <li><a href="Project-1X4G-paper2026-v2-final.html" data-topic="physics" data-alias="PROJECT 1X4G: Master Whitepaper &amp; Mathematical Foundations">Project-1X4G-paper2026-v2-final.html</a></li>
+  <li><a href="PROJECT1X4G-PAPER2025.html" data-topic="physics" data-alias="PROJECT 1X4G">PROJECT1X4G-PAPER2025.html</a></li>
+  <li><a href="projectlist.html" data-topic="archive" data-alias="Kai Piper">projectlist.html</a></li>
+  <li><a href="protienFold.html" data-topic="science" data-alias="NeuroFold">protienFold.html</a></li>
+  <li><a href="pynocode.html" data-topic="tools" data-alias="PyNoCode Builder">pynocode.html</a></li>
+  <li><a href="quantum-neuralsimulation.html" data-topic="physics" data-alias="Quantum Nexus v7">quantum-neuralsimulation.html</a></li>
+  <li><a href="quantum-nexus.html" data-topic="physics" data-alias="Quantum-Fractal Nexus Ultra">quantum-nexus.html</a></li>
+  <li><a href="QuantumDreamWeaver.html" data-topic="physics">QuantumDreamWeaver.html</a></li>
+  <li><a href="QuantumDreamWeaver-Compact.html" data-topic="physics" data-alias="Quantum Dream Weaver">QuantumDreamWeaver-Compact.html</a></li>
+  <li><a href="quantumsim.html" data-topic="physics" data-alias="Quantum Nexus Simulation">quantumsim.html</a></li>
+  <li><a href="random-terrain.html" data-topic="design" data-alias="Modern Procedural 3D Terrain Generator">random-terrain.html</a></li>
+  <li><a href="rendering/3DNeuralRenderingVisualization.html" data-topic="design" data-alias="3D Neural Rendering Visualization">rendering/3DNeuralRenderingVisualization.html</a></li>
+  <li><a href="rendering/neural-physics.html" data-topic="design" data-alias="Neural Physics Rendering Lab">rendering/neural-physics.html</a></li>
+  <li><a href="rendering/neuralnet-texture-gen.html" data-topic="design" data-alias="Neural Texture Lab">rendering/neuralnet-texture-gen.html</a></li>
+  <li><a href="rendering/NeuralNoiseShape3D.html" data-topic="design" data-alias="Neural Morph 3D Lab">rendering/NeuralNoiseShape3D.html</a></li>
+  <li><a href="rendering/NeuralShapeForge.html" data-topic="design" data-alias="Neural 3D Shape Lab">rendering/NeuralShapeForge.html</a></li>
+  <li><a href="Reship%20Request%20Email%20%28standalone%29.html" data-topic="tools" data-alias="Delivery address issue">Reship Request Email (standalone).html</a></li>
+  <li><a href="resistor.html" data-topic="physics" data-alias="Advanced Resistor Simulation">resistor.html</a></li>
+  <li><a href="Ribbonbar.html" data-topic="tools" data-alias="Ribbon Studio">Ribbonbar.html</a></li>
+  <li><a href="rotary.html" data-topic="physics" data-alias="Ultra Rotary Generator MK-VI">rotary.html</a></li>
+  <li><a href="RSI/index.html" data-topic="ai" data-alias="RSI Agent Laboratory &amp; Simulator">RSI/index.html</a></li>
+  <li><a href="scan/index.html" data-topic="ai" data-alias="Image Classifier - TensorFlow.js">scan/index.html</a></li>
+  <li><a href="scrollbargen.html" data-topic="tools" data-alias="Advanced Custom Scrollbar Generator">scrollbargen.html</a></li>
+  <li><a href="semantic-Telemetry.html" data-topic="ai" data-alias="Kai - Experimental Text Semantic Visualizer">semantic-Telemetry.html</a></li>
+  <li><a href="SEO-page.html" data-topic="tools" data-alias="Kai William Piper">SEO-page.html</a></li>
+  <li><a href="SequenceSynthesizer.html" data-topic="sound" data-alias="Visual Sequence Synthesizer">SequenceSynthesizer.html</a></li>
+  <li><a href="Singularity_Protocol.html" data-topic="ai" data-alias="SUPERMIX — SINGULARITY PROTOCOL">Singularity_Protocol.html</a></li>
+  <li><a href="sitemaps/sitemap.html" data-topic="archive" data-alias="kai9987kai.co.uk Site Map">sitemaps/sitemap.html</a></li>
+  <li><a href="Slow.html" data-topic="archive">Slow.html</a></li>
+  <li><a href="Stable_diamandBETA.html" data-topic="ai" data-alias="Optimized DIAMOND Simulation with Combined Agent Strategies">Stable_diamandBETA.html</a></li>
+  <li><a href="standard-ev.html" data-topic="ai" data-alias="Advanced Interactive Simulation Environment">standard-ev.html</a></li>
+  <li><a href="Stresstest.html" data-topic="tools" data-alias="Browser Challenge">Stresstest.html</a></li>
+  <li><a href="subscriptionremider.html" data-topic="tools" data-alias="Subscription Reminder Pro+">subscriptionremider.html</a></li>
+  <li><a href="sun.html" data-topic="physics" data-alias="Enhanced 3D Sun Disintegration Simulation v14">sun.html</a></li>
+  <li><a href="SWN/StarWarsNuggets.html" data-topic="archive">SWN/StarWarsNuggets.html</a></li>
+  <li><a href="Taskmanager.html" data-topic="tools" data-alias="Browser Task Manager Pro">Taskmanager.html</a></li>
+  <li><a href="terms.html" data-topic="archive" data-alias="Kai9987kai - Terms of Service">terms.html</a></li>
+  <li><a href="testbeta310125.html" data-topic="archive">testbeta310125.html</a></li>
+  <li><a href="texturemaptester.html" data-topic="design" data-alias="Texture Map Tester Pro">texturemaptester.html</a></li>
+  <li><a href="ThermalFlowLab.html" data-topic="physics">ThermalFlowLab.html</a></li>
+  <li><a href="threejslab.html" data-topic="design" data-alias="Quantum Bloom Geometry Lab">threejslab.html</a></li>
+  <li><a href="Tkinter%20examples.html" data-topic="tools" data-alias="Tkinter Examples - kai9987kai">Tkinter examples.html</a></li>
+  <li><a href="tpu.html" data-topic="ai" data-alias="Best Available: WebGPU → WebNN CPU → WASM (Clean)">tpu.html</a></li>
+  <li><a href="two-soma.html" data-topic="science" data-alias="Sonapse-LAB · DSAG Neuron Experiment">two-soma.html</a></li>
+  <li><a href="unicodeaudiovisulizer.html" data-topic="sound" data-alias="Unicode Audio Visualizer">unicodeaudiovisulizer.html</a></li>
+  <li><a href="unit-tracker.html" data-topic="science" data-alias="Alcohol Unit Tracker">unit-tracker.html</a></li>
+  <li><a href="visual-refactor.html" data-topic="sound" data-alias="Advanced Visualizer Refactor">visual-refactor.html</a></li>
+  <li><a href="voinovichquest/index.html" data-topic="games" data-alias="Voynich Quest 6 - Experimental Codex Lab">voinovichquest/index.html</a></li>
+  <li><a href="waybackmachinepetition.html" data-topic="archive">waybackmachinepetition.html</a></li>
+  <li><a href="weatherai.html" data-topic="science" data-alias="Weather API Pro Dashboard">weatherai.html</a></li>
+  <li><a href="web-database.html" data-topic="tools" data-alias="LinkLab - Smart Link Database">web-database.html</a></li>
+  <li><a href="webmaya.html" data-topic="design" data-alias="WebMaya Advanced Studio v6">webmaya.html</a></li>
+  <li><a href="website-compare.html" data-topic="tools" data-alias="Compare two sites">website-compare.html</a></li>
+  <li><a href="winclone.html" data-topic="tools" data-alias="NextOS v8.1 Hyperion Prime">winclone.html</a></li>
+  <li><a href="WIP.html" data-topic="science" data-alias="Advanced Ecosystem Simulator">WIP.html</a></li>
+  <li><a href="Work.html" data-topic="archive" data-alias="New Dawn Project">Work.html</a></li>
+  <li><a href="YoutubeChannels.html" data-topic="archive" data-alias="Kai Piper">YoutubeChannels.html</a></li>
   </ul>
 </details>
 <a class="dropdown-item" href="https://kai9987kai.co.uk/Christmas/COUNTDOWN.html">Christmas countdown&nbsp;<br><a class="dropdown-item" href="https://kai9987kai.co.uk/BU/Biggest%20Unicode.html">Biggest Unicode&nbsp;<br><a class="dropdown-item" href="https://kai9987kai.co.uk/Medieval-Dining-Hall--Project.html">Medieval Dining Hall Project&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/YoutubeChannels.html">My YouTube Channels;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/News%20Page%20April.html">News April 2022&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/Mega%20sad%20kipper%20page.html">Mega Sad Kipper&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/Tkinter%20examples.html">Tkinter Examples&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/Minecraft%20maps/">Minecraft Maps&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/amazon-affiliate.html">Amazon Affiliate<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/AutoClicker.html">Auto Clicker&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/catmonk/index.html">Cat or Monkey AI&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/email%20bomber/email%20bomber.html">Email Bomber&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/3dquote.html">Quote 3d model&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/Project%20Data/PROJECT%201X4G.html">Project 1X4G&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/sitemaps/sitemap.html">Sitemap&nbsp;<br></a><a class="dropdown-item" href="https://kai9987kai.co.uk/SWN/StarWarsNuggets.html">Star Wars Nuggets&nbsp;<br></div></li><li class="nav-item dropdown"><a class="nav-link link dropdown-toggle text-box1" data-toggle="dropdown-submenu" href="https://mobirise.com/" aria-expanded="false">Links</a><div class="dropdown-menu"><a class="dropdown-item" href="https://www.artstation.com/kai9987kai">ArtStation</a><a class="dropdown-item" href="https://pip21002558.wixsite.com/medieval-weapons-mus">Museum project</a><a class="dropdown-item" href="https://www.instagram.com/kipper_the_dipper/">Instagram</a><a class="dropdown-item" href="https://twitter.com/kai9987kai12">Twitter</a><a class="dropdown-item" href="https://github.com/kai9987kai">Github Page</a></li><li class="nav-item nav-btn"><a class="nav-link btn btn-danger-outline btn-danger" href="mailto:kai9987kai@gmail.com">Contact Us</a></li></ul>         </div >
@@ -2352,6 +2390,8 @@ function topFunction() {
          </nav>
       </section>
       <link rel="stylesheet" href="assets/home-lab.css">
+      <link rel="stylesheet" href="assets/home-archive.css">
+      <script type="module" src="assets/home-archive.js"></script>
       <script type="module" src="assets/home-lab.js"></script>
       <script type="module" src="assets/home-signal.js"></script>
       <script type="module" src="assets/home-rtc.js"></script>
@@ -2368,11 +2408,11 @@ function topFunction() {
                 <a class="home-secondary" href="#header3-9">Original homepage <span aria-hidden="true">↓</span></a>
               </div>
               <div class="home-links">
-                <button class="home-note" id="home-welcome-link" type="button" data-welcome hidden>
+                <button class="home-note" id="home-welcome-link" type="button" aria-label="Read the welcome note" data-welcome hidden>
                   <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
                     <path d="M3 4h6l3 2 3-2h6v15h-6l-3 2-3-2H3zM12 6v15"/>
                   </svg>
-                  Read the welcome note
+                  <span><span class="note-prefix">Read the </span>welcome note</span>
                 </button>
                 <button type="button" class="home-note" data-surprise aria-haspopup="dialog" hidden>
                   <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -2380,8 +2420,15 @@ function topFunction() {
                   </svg>
                   Surprise me
                 </button>
+                <a class="home-note" href="#home-topics" aria-label="Browse by topic" hidden>
+                  <svg width="17" height="17" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                    <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 17.5h7M17.5 14v7"/>
+                  </svg>
+                  <span><span class="note-prefix">Browse by </span>topic<span class="note-suffix">s</span></span>
+                </a>
               </div>
             </div>
+            <!-- offline-sketch:start -->
             <figure class="home-signal" id="signal-sketch">
               <figcaption>
                 <span class="home-signal-title">
@@ -2390,7 +2437,13 @@ function topFunction() {
                   </svg>
                   Signal sketch
                 </span>
-                <span class="home-live" hidden><i></i>Interactive</span>
+                <span class="home-live" hidden><i></i><span>Interactive</span></span>
+                <button type="button" data-sketchbook aria-label="Open sketchbook" title="Save and reopen sketches" aria-haspopup="dialog" aria-controls="sketchbook" hidden>
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="5" y="3" width="16" height="18" rx="2"/><path d="M3 7h4M3 12h4M3 17h4m4-2 1-4 3 2 2-4"/>
+                  </svg>
+                  Sketchbook <b hidden></b>
+                </button>
                 <button type="button" data-expand-sketch aria-label="Expand sketch studio" aria-haspopup="dialog" title="Expand sketch studio" hidden>
                   <span>Studio</span>
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
@@ -2415,6 +2468,8 @@ function topFunction() {
                   <button type="button" data-signal="wave" aria-pressed="false">Wave</button>
                   <button type="button" data-signal="bloom" aria-pressed="false">Bloom</button>
                   <button type="button" data-signal="knot" aria-pressed="false">Knot</button>
+                  <button type="button" data-signal="helix" aria-pressed="false">Helix</button>
+                  <button type="button" data-signal="prism" aria-pressed="false">Prism</button>
                 </div>
                 <label class="home-phase">Phase <input type="range" min="0" max="360" value="35" aria-label="Signal phase"><span class="home-phase-value" aria-hidden="true">35°</span></label>
               </div>
@@ -2441,6 +2496,7 @@ function topFunction() {
                   Copy sketch link
                 </button>
                 <button type="button" data-vector-sketch title="Save with a transparent background" hidden>Save SVG</button>
+                <button type="button" data-loop-sketch aria-label="Save animated SVG loop" title="Save one repeating cycle as an animated SVG" hidden>Save loop</button>
                 <button type="button" data-save-sketch>
                   <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
                   Save PNG
@@ -2450,9 +2506,53 @@ function topFunction() {
               </div>
               <noscript><p class="home-signal-fallback">Enable JavaScript to draw and reshape the signal.</p></noscript>
             </figure>
+            <!-- offline-sketch:end -->
           </section>
 
+          <!-- offline-dialogs:start -->
           <dialog id="sketch-studio" aria-label="Signal sketch studio"></dialog>
+          <dialog id="sketchbook" aria-label="Sketchbook">
+            <div class="book-inner">
+              <header>
+                <strong>Sketchbook</strong>
+                <button type="button" data-close-book aria-label="Close sketchbook" autofocus>×</button>
+              </header>
+              <form class="book-save" method="dialog">
+                <img width="160" height="96" alt="Current sketch">
+                <div>
+                  <label for="sketch-name">Save this sketch</label>
+                  <div class="book-name">
+                    <input id="sketch-name" maxlength="42" autocomplete="off">
+                    <button type="submit">Save</button>
+                  </div>
+                  <p data-book-storage></p>
+                </div>
+              </form>
+              <div class="book-actions">
+                <button type="button" data-book-list="saved">Saved <span></span></button>
+                <button type="button" data-book-list="starters">Starters</button>
+                <button type="button" data-import-book>Import</button>
+                <input type="file" accept=".json,application/json" aria-label="Import sketchbook" hidden>
+                <button type="button" data-export-book>Export</button>
+              </div>
+              <div class="book-feedback">
+                <span role="status"></span>
+                <button type="button" data-undo-remove hidden>Undo removal</button>
+              </div>
+              <ul aria-label="Sketches"></ul>
+              <template>
+                <li>
+                  <button type="button" class="book-load">
+                    <img width="220" height="132" alt="">
+                    <strong></strong>
+                    <span></span>
+                  </button>
+                  <button type="button" class="book-remove" title="Remove sketch">×</button>
+                </li>
+              </template>
+            </div>
+          </dialog>
+          <!-- offline-dialogs:end -->
           <aside class="home-ai" aria-labelledby="home-ai-title">
             <svg class="home-chat-art" aria-hidden="true" width="72" height="72" viewBox="-38 -38 76 76" fill="none" stroke-width="1.5">
               <defs>
@@ -2608,6 +2708,66 @@ function topFunction() {
               <a href="projectlist.html">Full project directory <span aria-hidden="true">→</span></a>
             </div>
           </section>
+          <section id="home-topics" class="home-work" aria-labelledby="home-topics-title" tabindex="-1" hidden>
+            <div class="home-work-head">
+              <h2 id="home-topics-title">Browse by topic</h2>
+              <button type="button" data-browse="html">All HTML pages <span></span></button>
+              <button type="button" data-browse="external">External links <span aria-hidden="true">→</span></button>
+            </div>
+            <div class="topic-grid">
+              <button type="button" data-browse="ai">
+                <svg viewBox="0 0 64 64" aria-hidden="true">
+                  <path d="M14 16 32 8l18 8v32l-18 8-18-8ZM14 16l36 32m0-32L14 48M32 8v48"/>
+                  <g><circle cx="32" cy="32" r="7"/><circle cx="14" cy="16" r="4"/><circle cx="50" cy="16" r="4"/><circle cx="14" cy="48" r="4"/><circle cx="50" cy="48" r="4"/></g>
+                </svg>
+                <strong>AI &amp; agents</strong><span></span>
+              </button>
+              <button type="button" data-browse="science">
+                <svg viewBox="0 0 64 64" aria-hidden="true">
+                  <path d="M9 8C8 28 57 26 55 56M55 8C56 28 7 26 9 56M14 12h36M19 19h26M26 26h12M26 38h12M19 45h26M14 52h36"/>
+                  <circle cx="32" cy="32" r="3"/>
+                </svg>
+                <strong>Science &amp; nature</strong><span></span>
+              </button>
+              <button type="button" data-browse="physics">
+                <svg viewBox="0 0 64 64" aria-hidden="true">
+                  <ellipse cx="32" cy="32" rx="29" ry="11"/><ellipse cx="32" cy="32" rx="29" ry="11" transform="rotate(60 32 32)"/><ellipse cx="32" cy="32" rx="29" ry="11" transform="rotate(120 32 32)"/><circle cx="32" cy="32" r="4"/>
+                </svg>
+                <strong>Physics &amp; hardware</strong><span></span>
+              </button>
+              <button type="button" data-browse="design">
+                <svg viewBox="0 0 64 64" aria-hidden="true">
+                  <path d="m32 6 24 13v26L32 58 8 45V19Zm0 26 24-13M32 32 8 19m24 13v26M8 45l24-13 24 13M32 6v26M20 13l24 13v25M44 13 20 26v25"/>
+                </svg>
+                <strong>3D &amp; design</strong><span></span>
+              </button>
+              <button type="button" data-browse="sound">
+                <svg viewBox="0 0 64 64" aria-hidden="true">
+                  <path d="M5 28v8M11 18v28M17 11v42M23 20v24M29 25v14M35 18v28M41 7v50M47 14v36M53 23v18M59 28v8"/>
+                </svg>
+                <strong>Sound &amp; visuals</strong><span></span>
+              </button>
+              <button type="button" data-browse="games">
+                <svg viewBox="0 0 64 64" aria-hidden="true">
+                  <path d="M21 16h22c7 0 10 4 12 13l3 14c1 9-6 12-12 6l-8-8H26l-8 8C12 55 5 52 6 43l3-14c2-9 5-13 12-13ZM16 29h12M22 23v12"/>
+                  <circle cx="40" cy="31" r="2"/><circle cx="47" cy="25" r="2"/>
+                </svg>
+                <strong>Games &amp; puzzles</strong><span></span>
+              </button>
+              <button type="button" data-browse="tools">
+                <svg viewBox="0 0 64 64" aria-hidden="true">
+                  <rect x="5" y="11" width="54" height="42" rx="6"/><path d="M5 21h54M12 16h1M18 16h1M24 16h1m-3 13-8 7 8 7m20-14 8 7-8 7M35 27l-6 18"/>
+                </svg>
+                <strong>Tools &amp; code</strong><span></span>
+              </button>
+              <button type="button" data-browse="archive">
+                <svg viewBox="0 0 64 64" aria-hidden="true">
+                  <path d="M32 8 5 22l27 14 27-14ZM5 32l27 14 27-14M5 42l27 14 27-14M20 22l12-6 12 6-12 6Z"/>
+                </svg>
+                <strong>Site &amp; archive</strong><span></span>
+              </button>
+            </div>
+          </section>
           <dialog id="home-gallery" aria-labelledby="gallery-title">
             <div class="gallery-frame">
               <div class="gallery-head">
@@ -2635,10 +2795,19 @@ function topFunction() {
           </dialog>
         </div>
       </main>
-      <section class="mbr-section mbr-section__container mbr-after-navbar mbr-section__container--isolated" id="header3-9" data-rv-view="29" tabindex="-1">
+      <section class="mbr-section mbr-section__container mbr-after-navbar mbr-section__container--isolated" id="header3-9" aria-label="About Kai Piper" data-rv-view="29" tabindex="-1">
+         <nav class="archive-nav" aria-label="Original homepage">
+           <a href="#home-lab">↑ Digital Lab</a>
+           <span>
+             <a href="#features3-1p">Projects</a>
+             <a href="#form2-6">Newsletter</a>
+             <a href="#form1-5">Contact</a>
+           </span>
+           <button type="button" data-classic-style aria-pressed="false" hidden>Classic style</button>
+         </nav>
          <div class="container" style="left: 0px; top: 0px">
             <div class="row">
-               <div class="col-md-8 col-md-offset-2" >
+               <div class="col-md-8 col-md-offset-2 archive-welcome">
                   <h3 class="glow"><strong>Welcome to kai9987kai.co.uk, enjoy!</strong></h3>
                   <small onmouseover="this.style.backgroundColor='blue'; this.style.color='white';" onmouseout="this.style.backgroundColor='white'; this.style.color='black';" class="text-box">Welcome to my personal website, hosted on GitHub! On this site, you can find an overview of my projects, social media accounts, and 3D design portfolio. My YouTube channels, Instagram accounts, and project screenshots are all available for viewing, as well as other photos that I need to keep organized. If you're interested in 3D design, be sure to check out my portfolio, which showcases some of my best work. Thank you for visiting and feel free to browse my site to learn more about me and my projects.</small>
                <!-- ShareThis BEGIN -->
@@ -2663,10 +2832,18 @@ function topFunction() {
                                                                                        
 </style>
 
-    <div class="model-container">
+    <div class="model-container" role="group" aria-label="Bomber Class Spaceship">
+      <div class="ship-caption">
+        <strong>Bomber Class Spaceship</strong>
+        <span data-model-status aria-live="polite">Preview</span>
+      </div>
+      <div class="ship-stage">
       <model-viewer
         src="bomber_class_spaceship.glb"
         alt="Bomber Class Spaceship"
+        poster="assets/images/home-ship-angle.webp"
+        camera-controls touch-action="pan-y" interaction-prompt="none"
+        camera-orbit="-38deg 60deg 74%" exposure="1.15"
         shadow-intensity="0.5"
         shadow-softness="0.5"
         width="400"
@@ -2685,7 +2862,20 @@ function topFunction() {
           </script>
         </pbr-material>
       </model-viewer>
-      <a class="home-model-source" href="bomber_class_spaceship.glb" download>Download the spaceship model (.glb)</a>
+      </div>
+      <div class="ship-controls" hidden>
+        <div role="group" aria-label="Spaceship viewpoint">
+          <button type="button" data-view="angle" data-orbit="-38deg 60deg 74%" aria-pressed="true">Angle</button>
+          <button type="button" data-view="side" data-orbit="90deg 90deg 72%" aria-pressed="false">Side</button>
+          <button type="button" data-view="top" data-orbit="0deg 0deg 94%" aria-pressed="false">Top</button>
+          <button type="button" data-view="reverse" data-orbit="135deg 70deg 80%" aria-pressed="false">Reverse</button>
+        </div>
+        <button type="button" data-rotate-ship hidden>Pause</button>
+      </div>
+      <div class="ship-credit">
+        <a class="home-model-source" href="bomber_class_spaceship.glb" download>Download the spaceship model (.glb)</a>
+        <span>By <a href="https://sketchfab.com/3d-models/bomber-class-spaceship-945144e0ed6c431e8c22292417292593">kai9987kai</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></span>
+      </div>
     </div>
 
 
@@ -2694,7 +2884,10 @@ function topFunction() {
 
 window.addEventListener('scroll', function() {
   let scrollPercent = (document.body.scrollTop + document.documentElement.scrollTop) / (document.documentElement.scrollHeight - document.documentElement.clientHeight);
-  let fieldOfView = 30 + scrollPercent * 60;
+  // Let a chosen view or manual camera gesture take priority over scroll zoom.
+  if (model.hasAttribute('data-fixed-view')) return;
+  const classic = document.body.classList.contains('home-classic');
+  const fieldOfView = 30 + scrollPercent * (classic ? 60 : 8);
   model.setAttribute('field-of-view', fieldOfView + 'deg');
 });                                                      
 
@@ -2732,8 +2925,7 @@ window.addEventListener('scroll', function() {
 <div class="sharethis-inline-reaction-buttons"></div>
 <!-- ShareThis END -->
 <!-- Place <div> tag where you want the feed to appear -->
-
-
+<div class="archive-actions">
 <button style="position: relative; left: 10%;" class="btn item-btn btn-primary display-4"
  id="toggle-btn" type="button" aria-controls="text-div" aria-expanded="false">More about me</button>
 
@@ -2882,6 +3074,7 @@ document.addEventListener("DOMContentLoaded", function() {
     <button style="position: relative; left: 10%;" class="btn item-btn btn-primary display-4" onclick="toggleFullScreen()">
       <i class="fas fa-expand-alt"></i> Full Screen
     </button>
+    </div>
 
     <script>
       // Add your JavaScript code here
@@ -2895,37 +3088,35 @@ document.addEventListener("DOMContentLoaded", function() {
       }
     </script>                                                                                                         
 
-    <div class="popup" id="login-popup">
+    <dialog class="popup" id="login-popup" aria-label="Login">
       <div class="popup-content">
-        <span class="close-btn" id="close-login-popup">&times;</span>
+        <button type="button" class="close-btn" id="close-login-popup" aria-label="Close Login">&times;</button>
         <h1>Login</h1>
         <form id="login-form">
           <label for="email">Email:</label>
-          <input type="email" name="email" id="email" required>
+          <input type="email" name="email" id="email" autocomplete="email" required autofocus>
           <label for="password">Password:</label>
-          <input type="password" name="password" id="password" required>
+          <input type="password" name="password" id="password" autocomplete="current-password" required>
           <button type="submit">Login</button>
         </form>
         <div id="login-error-message" role="status"></div>
       </div>
-    </div>
+    </dialog>
 
-    <div class="popup" id="signup-popup">
+    <dialog class="popup" id="signup-popup" aria-label="Sign Up">
       <div class="popup-content">
-        <span class="close-btn" id="close-signup-popup">&times;</span>
+        <button type="button" class="close-btn" id="close-signup-popup" aria-label="Close Sign Up">&times;</button>
         <h1>Sign Up</h1>
         <form id="signup-form">
           <label for="signup-email">Email:</label>
-          <input type="email" name="signup-email" id="signup-email" required>
+          <input type="email" name="signup-email" id="signup-email" autocomplete="email" required autofocus>
           <label for="signup-password">Password:</label>
-          <input type="password" name="signup-password" id="signup-password" required>
+          <input type="password" name="signup-password" id="signup-password" autocomplete="new-password" required>
           <button type="submit">Sign Up</button>
-        </
-        
-        
-    </form>
-
-    <div id="error-message" role="status" style="color: red;"></div>
+        </form>
+        <div id="error-message" role="status" style="color: red;"></div>
+      </div>
+    </dialog>
 <head>
 <head>
   <style id="pressure-sensitive-style">
@@ -2974,31 +3165,27 @@ document.addEventListener("DOMContentLoaded", function() {
       const signupPopup = document.getElementById('signup-popup');
       const loginBtn = document.getElementById('login-btn');
       const signupBtn = document.getElementById('signup-btn');
-      const closeBtns = document.getElementsByClassName('close-btn');
       const errorMessage = document.getElementById('error-message');
 
-      loginBtn.addEventListener('click', () => {
-        loginPopup.style.display = 'block';
-      });
-
-      signupBtn.addEventListener('click', () => {
-        signupPopup.style.display = 'block';
-      });
-
-      for (const closeBtn of closeBtns) {
-        closeBtn.addEventListener('click', () => {
-          loginPopup.style.display = 'none';
-          signupPopup.style.display = 'none';
+      function bindAccountPopup(opener, popup) {
+        const close = () => {
+          if (popup.close) popup.close();
+          else popup.removeAttribute('open');
+          opener.focus({ preventScroll: true });
+        };
+        opener.setAttribute('aria-haspopup', 'dialog');
+        opener.setAttribute('aria-controls', popup.id);
+        opener.addEventListener('click', () => {
+          if (popup.showModal) popup.showModal();
+          else popup.setAttribute('open', '');
+        });
+        popup.querySelector('.close-btn').addEventListener('click', close);
+        popup.addEventListener('click', event => {
+          if (event.target === popup) close();
         });
       }
-
-      window.addEventListener('click', (event) => {
-        if (event.target === loginPopup) {
-          loginPopup.style.display = 'none';
-        } else if (event.target === signupPopup) {
-          signupPopup.style.display = 'none';
-        }
-      });
+      bindAccountPopup(loginBtn, loginPopup);
+      bindAccountPopup(signupBtn, signupPopup);
 
       const loginForm = document.getElementById('login-form');
       const signupForm = document.getElementById('signup-form');
@@ -3010,11 +3197,14 @@ document.addEventListener("DOMContentLoaded", function() {
         const status = login ? document.getElementById('login-error-message') : errorMessage;
         const submit = form.querySelector('[type="submit"]');
         if (submit.disabled) return;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 30000);
         submit.disabled = true;
-        status.textContent = '';
+        status.textContent = login ? 'Signing in…' : 'Creating account…';
         try {
           const response = await fetch('https://x8ki-letl-twmt.n7.xano.io/api:5XKGBSi6/auth/' + (login ? 'login' : 'signup'), {
             method: 'POST',
+            signal: controller.signal,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               email: form.elements[login ? 'email' : 'signup-email'].value,
@@ -3027,8 +3217,14 @@ document.addEventListener("DOMContentLoaded", function() {
             status.textContent = login ? 'Sign-in failed. Check your details and try again.' : 'Account creation failed. Check your details or try signing in.';
           }
         } catch {
-          status.textContent = 'The account service could not be reached. Please try again later.';
+          if (controller.signal.aborted) {
+            status.textContent = login ? 'Sign-in timed out. Please try again.'
+              : 'No confirmation received. Try signing in before creating another account.';
+          } else {
+            status.textContent = 'The account service could not be reached. Please try again later.';
+          }
         } finally {
+          clearTimeout(timeout);
           submit.disabled = false;
         }
       }
@@ -3042,7 +3238,17 @@ document.addEventListener("DOMContentLoaded", function() {
                </div>
             </div>
          </div>
-      </section><div id="curator-feed-default-feed-layout"><a href="YoutubeChannels.html" target="_blank" class="crt-logo crt-tag">Feel free to check out my channels</a></div><!-- The Javascript can be moved to the end of the html page before the </body> tag --><script type="text/javascript">
+      </section>
+      <div class="archive-channels">
+        <div id="curator-feed-default-feed-layout" role="region" aria-label="Channels">
+          <a href="YoutubeChannels.html" target="_blank" rel="noopener" class="crt-logo crt-tag">Feel free to check out my channels</a>
+        </div>
+        <nav aria-label="Direct channel links">
+          <a href="https://www.youtube.com/channel/UCrSCzKg4hht7NMaKDlDaonQ?view_as=subscriber">YouTube</a>
+          <a href="https://twitter.com/kai9987kai12">Twitter</a>
+        </nav>
+      </div>
+      <!-- The Javascript can be moved to the end of the html page before the </body> tag --><script type="text/javascript">
 /* curator-feed-default-feed-layout */
 (function(){
 var i,e,d=document,s="script";i=d.createElement("script");i.async=1;i.charset="UTF-8";
@@ -3050,7 +3256,7 @@ i.src="feed.js";
 e=d.getElementsByTagName(s)[0];e.parentNode.insertBefore(i, e);
 })();
 </script>                              
-      <section data-bs-version="5.1" class="features3 cid-sFzFvgBfc0" id="features3-1p">
+      <section data-bs-version="5.1" class="features3 cid-sFzFvgBfc0" id="features3-1p" aria-label="More projects">
          <div class="container">
             <div class="mbr-section-head">
                <h4 class="mbr-section-title mbr-fonts-style  align-center mb-5 display-2 demotext " style="font: 64px 'Monaco', monospace; text-shadow: border: 2px solid white;">
@@ -3061,13 +3267,13 @@ e=d.getElementsByTagName(s)[0];e.parentNode.insertBefore(i, e);
                <div class="item features-image сol-12 col-md-6 col-lg-4 active">
                   <div class="item-wrapper">
                      <div class="item-img">
-                        <img src="assets/images/help.png" style="width: 350px; height: 200px;" alt="auto clicker">
+                        <img src="assets/images/help.png" loading="lazy" decoding="async" style="width: 350px; height: 200px;" alt="auto clicker">
                      </div>
                      <div class="item-content">
                         <h5 class="item-title mbr-fonts-style display-5"><strong>Auto Clicker</strong></h5>
                         <p class="mbr-text mbr-fonts-style mt-3 display-7">It spams clicks on the selected coordinates, We also have a feature that allows for a list of coordinates to be performed and a mega auto clicker that is faster than the base version but is only limited by your computers specs.</p>
                      </div>
-                     <div  class="mbr-section-btn item-footer mt-2"><a href="https://kai9987kai.co.uk/AutoClicker.html"   class="btn item-btn btn-primary display-4" style="font: 16px 'Monaco', monospace; target="_blank">Read More
+                     <div  class="mbr-section-btn item-footer mt-2"><a href="https://kai9987kai.co.uk/AutoClicker.html"   class="btn item-btn btn-primary display-4" aria-label="Read more about Auto Clicker" style="font: 16px 'Monaco', monospace; target="_blank">Read More
                         &gt;</a>
                      </div>
                   </div>
@@ -3075,37 +3281,38 @@ e=d.getElementsByTagName(s)[0];e.parentNode.insertBefore(i, e);
                <div class="item features-image сol-12 col-md-6 col-lg-4">
                   <div class="item-wrapper">
                      <div class="item-img">
-                        <img src="assets/images/71pguelwjpl.png" style="width: 350px; height: 200px;" alt="Email Bomber" data-slide-to="1" data-bs-slide-to="1">
+                        <img src="assets/images/71pguelwjpl.png" loading="lazy" decoding="async" style="width: 350px; height: 200px;" alt="Email Bomber" data-slide-to="1" data-bs-slide-to="1">
                      </div>
                      <div class="item-content">
                         <h5 class="item-title mbr-fonts-style display-5"><strong>Email Bomber</strong></h5>
                         <p class="mbr-text mbr-fonts-style mt-3 display-7">A utility or tool usually written in Java to send someone a mass quantity of emails in a short period of time. Usually used for malicious purposes or pranks.  <br><br>                                                                    <br></p>
                      </div>
-                     <div  class="mbr-section-btn item-footer mt-2"><a href="https://kai9987kai.co.uk/email%20bomber/email%20bomber.html"   class="btn item-btn btn-primary display-4" style="font: 16px 'Monaco', monospace; target="_blank" >Read More &gt;</a></div>
+                     <div  class="mbr-section-btn item-footer mt-2"><a href="https://kai9987kai.co.uk/email%20bomber/email%20bomber.html"   class="btn item-btn btn-primary display-4" aria-label="Read more about Email Bomber" style="font: 16px 'Monaco', monospace; target="_blank" >Read More &gt;</a></div>
                   </div>
                </div>
                <div class="item features-image сol-12 col-md-6 col-lg-4">
                   <div class="item-wrapper">
                      <div class="item-img">
-                        <img src="assets/images/kai-piper-gs2.jpg" style="width: 350px; height: 200px;" alt="Medieval dining hall" data-slide-to="2" data-bs-slide-to="2">
+                        <img src="assets/images/kai-piper-gs2.jpg" loading="lazy" decoding="async" style="width: 350px; height: 200px;" alt="Medieval dining hall" data-slide-to="2" data-bs-slide-to="2">
                      </div>
                      <div class="item-content">
                         <h5 class="item-title mbr-fonts-style display-5"><strong>Medieval Dining Hall&nbsp;</strong></h5>
                         <p class="mbr-text mbr-fonts-style mt-3 display-7">For this project, I am going to need to make a range of assets, including tables, chairs, chandeliers, and pillars as well as knives, forks, and plates.   <br><br>                                                                         <br></p>
                      </div>
-                     <div class="mbr-section-btn item-footer mt-2"><a  href="https://kai9987kai.co.uk/Medieval-Dining-Hall--Project.html"   class="btn item-btn btn-primary display-4" style="font: 16px 'Monaco', monospace; target="_blank" >Read More &gt;</a></div>
+                     <div class="mbr-section-btn item-footer mt-2"><a  href="https://kai9987kai.co.uk/Medieval-Dining-Hall--Project.html"   class="btn item-btn btn-primary display-4" aria-label="Read more about Medieval Dining Hall" style="font: 16px 'Monaco', monospace; target="_blank" >Read More &gt;</a></div>
                   </div>
                </div>
             </div>
          </div>
       </section>
-      <section class="mbr-social-feed loading" id="feed-4" data-facebook="" data-facebooktoken="" data-twitter="kai9987kai12" data-posts="3" data-youtube="https://www.youtube.com/channel/UCrSCzKg4hht7NMaKDlDaonQ?view_as=subscriber" data-rv-view="8" style="background-color: rgb(255, 255, 255); padding-top: 0px; padding-bottom: 0px;">
+      <section class="mbr-social-feed loading" id="feed-4" aria-label="Social feed" data-facebook="" data-facebooktoken="" data-twitter="kai9987kai12" data-posts="3" data-youtube="https://www.youtube.com/channel/UCrSCzKg4hht7NMaKDlDaonQ?view_as=subscriber" data-rv-view="8" style="background-color: rgb(255, 255, 255); padding-top: 0px; padding-bottom: 0px;">
          <img class="social-feed-container-loading" alt="" src="assets/images/loading.svg">
          <div class="social-feed-container">
          </div>
       </section>
-<div style="text-align: center">
-  <iframe class="home-legacy-gallery" width="640" height="480" src="https://sketchfab.com/playlists/embed?collection=85f2db86dd9747e590d8c00ef6cb3e64&autostart=1"
+<div class="archive-collection" role="region" aria-label="3D collection" style="text-align: center">
+  <div class="archive-collection-inner">
+  <iframe class="home-legacy-gallery" loading="lazy" width="640" height="480" src="https://sketchfab.com/playlists/embed?collection=85f2db86dd9747e590d8c00ef6cb3e64&autostart=1"
           title="weapons"
           frameborder="0"
           allowfullscreen
@@ -3117,12 +3324,17 @@ e=d.getElementsByTagName(s)[0];e.parentNode.insertBefore(i, e);
           execution-while-not-rendered
           web-share
       ></iframe>
-</div>
-<p style="font-family: sans-serif;font-size: 13px; font-weight: normal; margin: 5px; color: #4A4A4A;">
+  <div class="archive-collection-caption">
+    <strong>3D collection</strong>
+    <p>Explore the models in the viewer or open the collection directly on Sketchfab.</p>
+    <p class="archive-collection-links" style="font-family: sans-serif;font-size: 13px; font-weight: normal; margin: 5px; color: #4A4A4A;">
     <a href="https://sketchfab.com/kai9987kai/collections/weapons-85f2db86dd9747e590d8c00ef6cb3e64" target="_blank" style="font-weight: bold; color: #1CAAD9;">weapons</a>
     by <a href="https://sketchfab.com/kai9987kai" target="_blank" style="font-weight: bold; color: #1CAAD9;">kai9987kai</a>
     on <a href="https://sketchfab.com?utm_source=website&utm_medium=embed&utm_campaign=share-popup" target="_blank" style="font-weight: bold; color: #1CAAD9;">Sketchfab</a>
-</p>
+    </p>
+  </div>
+  </div>
+</div>
       <html>
          <head>
             <script>
@@ -3146,7 +3358,7 @@ e=d.getElementsByTagName(s)[0];e.parentNode.insertBefore(i, e);
             </script>
          </head>
          <body>
-            <section class="mbr-section mbr-section-small mbr-parallax-background" id="form2-6" data-rv-view="19" style="background-image: url(assets/images/mbr-1920x1276.jpg); padding-top: 4.5rem; padding-bottom: 4.5rem;">
+            <section class="mbr-section mbr-section-small mbr-parallax-background" id="form2-6" aria-label="Newsletter" data-rv-view="19" style="background-image: url(assets/images/mbr-1920x1276.jpg); padding-top: 4.5rem; padding-bottom: 4.5rem;">
                <meta name="viewport" content="width=device-width, initial-scale=1">
          </body>
       </html>
@@ -3175,11 +3387,11 @@ e=d.getElementsByTagName(s)[0];e.parentNode.insertBefore(i, e);
       <div class="row">
       <div class="col-sm-8 col-sm-offset-2" data-form-type="formoid">
       <h2 class="mbr-section-title display-3 text-xs-center demotext" bgcolor="transparent" style="color:white">Subscribe to our Newsletter</h2>
-      <div data-form-alert="true"><div hidden="" data-form-alert-success="true">Thanks for filling out form!</div></div>
+      <div data-form-alert="true" role="status"><div hidden="" data-form-alert-success="true">Thanks for filling out form!</div></div>
       <form class="mbr-form" action="https://mobirise.com/" method="post" data-form-title="Subscribe to our Newsletter">
       <input type="hidden" value="kY77b7/Cu8e0Qc7wIPPR6PYIq19rFFqIvj0CDeG6upVueECaf87JptYJ5VH9XKlcvx/NJXynkwM6fwo7N1Kb0wGs7QSDruYb3ud48Yi1KlsMGsIAlIK2jrxyCMSYRu59" data-form-email="true">
       <div class="input-group">
-      <input type="email" class="form-control" name="email" placeholder="Enter Your Email Address..." data-form-field="Email">
+      <input type="email" class="form-control" name="email" autocomplete="email" aria-label="Newsletter email address" placeholder="Enter Your Email Address..." data-form-field="Email">
       <span class="input-group-btn"><button type="submit" class=" btn-black">Subscribe</button></span>
       </div>
       <span class="gdpr-block">
@@ -3191,43 +3403,48 @@ e=d.getElementsByTagName(s)[0];e.parentNode.insertBefore(i, e);
       </div>
       </div>
       </section>
-      <section class="mbr-section mbr-section-small" id="form1-5" data-rv-view="10" style="background-color: rgb(255, 255, 255); padding-top: 4.5rem; padding-bottom: 4.5rem;">
+      <section class="mbr-section mbr-section-small" id="form1-5" aria-label="Contact" data-rv-view="10" style="background-color: rgb(255, 255, 255); padding-top: 4.5rem; padding-bottom: 4.5rem;">
       <div class="container">
       <div class="row">
       <div class="col-sm-8 col-sm-offset-2" data-form-type="formoid">
       <h2 class="mbr-section-title display-3 text-xs-center">Contact Form</h2>
-      <div data-form-alert="true"><div hidden="" data-form-alert-success="true">Thanks for filling out form!</div></div>
+      <div data-form-alert="true" role="status"><div hidden="" data-form-alert-success="true">Thanks for filling out form!</div></div>
       <form action="https://mobirise.com/" method="post" data-form-title="Contact Form">
       <input type="hidden" value="yG2yz5WFE/AH+243kSLDlz10LPVkEWzexyULYk3zeCdPUbx/ZmAIYQovATG2G8vmTI5Fel2kiMKqgS9LEzLzbP0bRBW1iY/haENw27H7GO/FK7f/9Sxvc5jS7z86bmHh" data-form-email="true">
       <div class="form-group">
-      <input type="text" class="form-control" name="name" required="" placeholder="Name*" data-form-field="Name">
+      <label for="contact-name">Name *</label>
+      <input type="text" class="form-control" name="name" required="" placeholder="Name*" data-form-field="Name" id="contact-name" autocomplete="name">
       </div>
       <div class="form-group">
-      <input type="email" class="form-control" name="email" required="" placeholder="Email*" data-form-field="Email">
+      <label for="contact-email">Email *</label>
+      <input type="email" class="form-control" name="email" required="" placeholder="Email*" data-form-field="Email" id="contact-email" autocomplete="email">
       </div>
       <div class="form-group">
-      <input type="tel" class="form-control" name="phone" placeholder="Phone" data-form-field="Phone">
+      <label for="contact-phone">Phone (optional)</label>
+      <input type="tel" class="form-control" name="phone" placeholder="Phone" data-form-field="Phone" id="contact-phone" autocomplete="tel">
       </div>
       <div class="form-group">
-      <textarea class="form-control" name="message" rows="7" placeholder="Message" data-form-field="Message"></textarea>
+      <label for="contact-message">Message (optional)</label>
+      <textarea class="form-control" name="message" rows="7" placeholder="Message" data-form-field="Message" id="contact-message"></textarea>
       </div>
-      <div class="text-xs-right"><button type="submit" class=" btn-secondary-outline">Contact Us</button></div>
       <span class="gdpr-block">
       <label>
       <span class="textGDPR" style="color: #a7a7a7"><input type="checkbox" name="gdpr" id="gdpr-input" required="">By continuing you agree to our <a style="color: #149dcc; text-decoration: none;" href="terms.html">Terms of Service</a> and <a style="color: #149dcc; text-decoration: none;" href="policy.html">Privacy Policy</a>.</span>
       </label>
-      </span></form>
+      </span>
+      <div class="text-xs-right"><button type="submit" class=" btn-secondary-outline">Contact Us</button></div>
+      </form>
       </div>
       </div>
       </div>
       </section>
-      <section class="mbr-section mbr-section__comments" id="facebook-comments-block-1" data-rv-view="4" style="background-color: rgb(255, 255, 255); padding-top: 0rem; padding-bottom: 0rem;">
+      <section class="mbr-section mbr-section__comments" id="facebook-comments-block-1" aria-label="Comments, sharing and contact details" data-rv-view="4" style="background-color: rgb(255, 255, 255); padding-top: 0rem; padding-bottom: 0rem;">
       <div class="mbr-section__container mbr-section__container--isolated addons-container">
       <div class="addons-row">
-      <div class="addons-container-inner"><div class="facebookPlaceholder" data-numposts="5"><h2>FACEBOOK COMMENTS WILL BE SHOWN ONLY WHEN YOUR SITE IS ONLINE</h2> <img src="assets/images/facebook-comments.jpg"></div></div>
+      <div class="addons-container-inner"><div class="facebookPlaceholder" data-numposts="5"><h2>FACEBOOK COMMENTS WILL BE SHOWN ONLY WHEN YOUR SITE IS ONLINE</h2> <img src="assets/images/facebook-comments.jpg" loading="lazy" decoding="async"></div></div>
       </div>
       </div>
-      <section class="mbr-section mbr-section-small" id="form1-5" data-rv-view="10" style="display: block; margin: auto; width: 50%; background-color: rgb(255, 255, 255); padding-top: 4.5rem; padding-bottom: 4.5rem;">
+      <section class="mbr-section mbr-section-small archive-sharing" id="form1-5" data-rv-view="10" style="display: block; margin: auto; width: 50%; background-color: rgb(255, 255, 255); padding-top: 4.5rem; padding-bottom: 4.5rem;">
       <div class="container">
       <div class="media-container-row" style="text-align: center;">
       <div class="col-md-8 align-center">
@@ -3235,25 +3452,25 @@ e=d.getElementsByTagName(s)[0];e.parentNode.insertBefore(i, e);
       SHARE THIS PAGE!
       </h2>
       <div>
-      <div class="mbr-social-likes">
-      <span class="btn btn-social socicon-bg-facebook facebook mx-2" title="Share link on Facebook">
+      <div class="mbr-social-likes" role="group" aria-label="Share this page">
+      <button type="button" class="btn btn-social socicon-bg-facebook facebook mx-2" title="Share link on Facebook" aria-label="Share link on Facebook">
       <i class="socicon socicon-facebook"></i>
-      </span>
-      <span class="btn btn-social twitter socicon-bg-twitter mx-2" title="Share link on Twitter">
+      </button>
+      <button type="button" class="btn btn-social twitter socicon-bg-twitter mx-2" title="Share link on Twitter" aria-label="Share link on Twitter">
       <i class="socicon socicon-twitter"></i>
-      </span>
-      <span class="btn btn-social vkontakte socicon-bg-vkontakte mx-2" title="Share link on VKontakte">
+      </button>
+      <button type="button" class="btn btn-social vkontakte socicon-bg-vkontakte mx-2" title="Share link on VKontakte" aria-label="Share link on VKontakte">
       <i class="socicon socicon-vkontakte"></i>
-      </span>
-      <span class="btn btn-social odnoklassniki socicon-bg-odnoklassniki mx-2" title="Share link on Odnoklassniki">
+      </button>
+      <button type="button" class="btn btn-social odnoklassniki socicon-bg-odnoklassniki mx-2" title="Share link on Odnoklassniki" aria-label="Share link on Odnoklassniki">
       <i class="socicon socicon-odnoklassniki"></i>
-      </span>
-      <span class="btn btn-social pinterest socicon-bg-pinterest mx-2" title="Share link on Pinterest">
+      </button>
+      <button type="button" class="btn btn-social pinterest socicon-bg-pinterest mx-2" title="Share link on Pinterest" aria-label="Share link on Pinterest">
       <i class="socicon socicon-pinterest"></i>
-      </span>
-      <span class="btn btn-social mailru socicon-bg-mail mx-2" title="Share link on Mailru">
+      </button>
+      <button type="button" class="btn btn-social mailru socicon-bg-mail mx-2" title="Share link on Mailru" aria-label="Share link on Mailru">
       <i class="socicon socicon-mail"></i>
-      </span>
+      </button>
       </div>
       </div>
       </div>
@@ -3277,7 +3494,8 @@ e=d.getElementsByTagName(s)[0];e.parentNode.insertBefore(i, e);
       <div class="container">
       <div class="row">
       <div class="col-xs-12 col-md-3">
-      <div><img src="assets/images/icon-150x150.png" alt="logo" style="border-top-left-radius: 25%; border-top-right-radius: 25%; border-bottom-left-radius: 50%; border-bottom-right-radius: 50%;"></div>
+      <div><img src="assets/images/icon-150x150.png" width="150" height="150" loading="lazy" decoding="async" alt="kai9987kai" style="border-top-left-radius: 25%; border-top-right-radius: 25%; border-bottom-left-radius: 50%; border-bottom-right-radius: 50%;"></div>
+      <a class="archive-return" href="#home-lab">Back to the lab ↑</a>
       </div>
       <div class="col-xs-12 col-md text-box">
       <p >Why I have ads - I have ads to keep this website running - if you wish to see a new ad reload the page or get an ad block.
@@ -3308,9 +3526,11 @@ e=d.getElementsByTagName(s)[0];e.parentNode.insertBefore(i, e);
 </body>
 </html>
       <td>
-      <iframe data-aa="905116" src="//ad.a-ads.com/905116?size=125x125" scrolling="no" style="width:125px; height:125px; border:0px; padding:0; overflow:hidden" allowtransparency="true" id="I1" name="I1"></iframe>
+      <iframe title="Advertisement" data-aa="905116" src="//ad.a-ads.com/905116?size=125x125" scrolling="no" style="width:125px; height:125px; border:0px; padding:0; overflow:hidden" allowtransparency="true" id="I1" name="I1"></iframe>
       </td>
       </tr>
+      <tr>
+      <td>
       <form  action="https://www.paypal.com/donate" method="post" target="_top">
       <!-- Identify your business so that you can collect the payments. -->
       <input type="hidden" name="kai9987kai" value="kai9987kai@gmail.com">
@@ -3321,15 +3541,14 @@ e=d.getElementsByTagName(s)[0];e.parentNode.insertBefore(i, e);
       <input type="hidden" name="currency_code" value="GDP">
       <!-- Display the payment button. -->
       <input  type="image" name="submit" src="https://www.paypalobjects.com/en_US/i/btn/btn_donate_LG.gif" alt="Donate">
-      <img style="text-align: center; alt="" width="1" height="1" src="https://www.paypalobjects.com/en_US/i/scr/pixel.gif" >
+      <img style="text-align: center;" alt="" width="1" height="1" src="https://www.paypalobjects.com/en_US/i/scr/pixel.gif" >
       </form>
-      <tr>
-      <td>
       </td>
       </tr>
       </table>
-      </li>
       <button class="btn btn-primary display-4 mbr-section-btn text-center" style="width:150px;height:30px; font-size:15px; font-family:Verdana, sans-serif"; margin-top:40px; onClick="window.location.reload();">NEW AD</button>
+      </li>
+      </ul>
 
 <!DOCTYPE html>
 <html lang="en">
@@ -3344,7 +3563,7 @@ e=d.getElementsByTagName(s)[0];e.parentNode.insertBefore(i, e);
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+    <script async src="https://cdn.plot.ly/plotly-latest.min.js"></script>
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -3995,7 +4214,7 @@ if (navigator.connection) {
     headings.forEach(function(heading) {
       if (heading.closest("#home-gallery")) return;
       if (heading.closest("#home-lab") && !heading.id) return;
-      if (!heading.closest("#home-lab")) {
+      if (!heading.closest("#home-lab") || heading.id === "drag-handle") {
         var anchor = "custom_toc" + legacyIndex++;
         if (!heading.id) heading.id = anchor;
       }
@@ -4224,15 +4443,17 @@ if (navigator.connection) {
 
   </body>
 </html>
-      </ul></div>
+      </body1>
       </div>
       </div>
+      </div>
+      </section>
       </section>
       <script src="assets/web/assets/jquery/jquery.min.js"></script>
       <script src="assets/tether/tether.min.js"></script>
       <script src="assets/bootstrap/js/bootstrap.min.js"></script>
-      <script src="https://connect.facebook.net/en_US/sdk.js#xfbml=1&version=v2.5"></script>
-      <script src="https://apis.google.com/js/plusone.js"></script>
+      <script async src="https://connect.facebook.net/en_US/sdk.js#xfbml=1&version=v2.5"></script>
+      <script async src="https://apis.google.com/js/plusone.js"></script>
       <script src="assets/facebook-plugin/facebook-script.js"></script>
       <script src="assets/social-likes/social-likes.js"></script>
       <script src="assets/smooth-scroll/smooth-scroll.js"></script>

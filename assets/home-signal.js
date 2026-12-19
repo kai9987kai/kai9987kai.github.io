@@ -1,4 +1,4 @@
-// All three outputs use the same curve samples in the canvas's original coordinates.
+// The display, thumbnails and exports all sample the same curves.
 const signal = document.querySelector('#signal-sketch');
 const canvas = signal.querySelector('canvas');
 const width = canvas.width;
@@ -17,6 +17,8 @@ const redo = settings.querySelector('[data-redo]');
 const share = signal.querySelector('.home-signal-share');
 const play = share.querySelector('[data-play-sketch]');
 const vector = share.querySelector('[data-vector-sketch]');
+const loop = share.querySelector('[data-loop-sketch]');
+const msPerDegree = 40;
 const field = share.querySelector('input');
 const message = share.querySelector('[aria-live]');
 const descriptions = {
@@ -24,6 +26,8 @@ const descriptions = {
   wave: 'Waves overlap as they cross the grid.',
   bloom: 'Curves radiate from the center like petals.',
   knot: 'Bands weave through a three-lobed knot.',
+  helix: 'A ribbon turns around a pair of intertwining spirals.',
+  prism: 'Rounded squares spiral into a tunnel of light.',
 };
 const palettes = {
   aurora: ['#487dff', '#47edff', '#84ffe3', '#41c2ff', '#a481ff'],
@@ -35,7 +39,25 @@ let palette = 'aurora';
 let frame = null;
 let lastStep;
 
-function pointAt(t, offset, angle) {
+function pointAt(mode, t, offset, angle) {
+  if (mode === 'helix') {
+    const turn = t * 2.5 + angle + offset * Math.PI;
+    const radius = 98 - 42 * Math.sin(t * 1.5 + angle);
+    return [
+      (t / Math.PI - 1) * 203 + Math.sin(turn) * radius * 0.35,
+      Math.cos(turn) * radius + Math.sin(t + angle) * 13,
+    ];
+  }
+  if (mode === 'prism') {
+    const u = Math.cos(t);
+    const v = Math.sin(t);
+    const size = (1 - offset * 0.88) / Math.pow(u ** 8 + v ** 8, 1 / 8);
+    const turn = 0.55 * Math.sin(angle) + offset * 1.8;
+    return [
+      171 * size * Math.cos(t + turn) + offset * 97 * Math.cos(angle),
+      110 * size * Math.sin(t + turn) + offset * 53 * Math.sin(angle),
+    ];
+  }
   if (mode === 'wave') {
     return [
       (t / Math.PI - 1) * 247,
@@ -63,15 +85,15 @@ function pointAt(t, offset, angle) {
   ];
 }
 
-function trace(start, point, finish) {
-  const count = layers.valueAsNumber;
-  const angle = phase.valueAsNumber * Math.PI / 180;
-  const spin = twist.valueAsNumber * Math.PI / 180;
+function trace(state, start, point, finish) {
+  const count = Number(state.layers);
+  const angle = state.phase * Math.PI / 180;
+  const spin = state.twist * Math.PI / 180;
   for (let layer = 0; layer < count; layer++) {
     const offset = layer / count;
     start(0.4 + 0.42 * offset);
     for (let step = 0; step <= 256; step++) {
-      const [x, y] = pointAt(step * Math.PI / 128, offset, angle);
+      const [x, y] = pointAt(state.mode, step * Math.PI / 128, offset, angle);
       if (!spin) {
         point(x, y, step);
         continue;
@@ -88,16 +110,16 @@ function trace(start, point, finish) {
   }
 }
 
-function draw(ctx) {
+function draw(ctx, state = snapshot()) {
   ctx.save();
   ctx.scale(ctx.canvas.width / width, ctx.canvas.height / height);
   ctx.translate(width / 2, height / 2);
   const ink = ctx.createLinearGradient(-230, -90, 230, 90);
-  palettes[palette].forEach((color, i) => ink.addColorStop(i / 4, color));
+  palettes[state.palette].forEach((color, i) => ink.addColorStop(i / 4, color));
   ctx.strokeStyle = ink;
   ctx.lineWidth = 1.15;
   ctx.globalCompositeOperation = 'screen';
-  trace(
+  trace(state,
     opacity => { ctx.globalAlpha = opacity; ctx.beginPath(); },
     (x, y, step) => step ? ctx.lineTo(x, y) : ctx.moveTo(x, y),
     () => ctx.stroke(),
@@ -136,7 +158,7 @@ function resize() {
 function animate(now) {
   // Drop long gaps (for example, when the tab is in the background).
   const elapsed = Math.min(now - lastStep, 200);
-  const interval = 40 / speed.valueAsNumber;
+  const interval = msPerDegree / speed.valueAsNumber;
   const steps = Math.floor(elapsed / interval);
   if (steps > 0) {
     phase.value = (phase.valueAsNumber + steps) % 360;
@@ -169,6 +191,27 @@ function snapshot() {
   return { mode, palette, phase: phase.value, layers: layers.value, twist: twist.value, speed: speed.value };
 }
 
+function validSetting(key, value) {
+  const control = controls[key];
+  const valid = control === speed ? /^\d(\.\d{1,2})?$/ : control === twist ? /^-?\d{1,3}$/ : /^\d{1,3}$/;
+  return typeof value === 'string' && valid.test(value) &&
+    +value >= +control.min && +value <= +control.max &&
+    Number.isInteger(+value / Number(control.step || 1));
+}
+
+// Treat file imports and local storage as untrusted. Rebuild the object from
+// the allowed fields, using the same limits as incoming sketch links.
+function readSketch(state) {
+  if (!state || typeof state.mode !== 'string' || !Object.hasOwn(descriptions, state.mode) ||
+      typeof state.palette !== 'string' || !Object.hasOwn(palettes, state.palette)) return null;
+  const result = { mode: state.mode, palette: state.palette };
+  for (const key of Object.keys(controls)) {
+    if (!validSetting(key, state[key])) return null;
+    result[key] = String(Number(state[key]));
+  }
+  return result;
+}
+
 function updateHistory() {
   lastEdit = snapshot();
   undo.disabled = past.length === 0;
@@ -184,15 +227,18 @@ function remember() {
   updateHistory();
 }
 
-function restore(from, to) {
-  setPlaying(false);
-  if (!from.length) return;
-  to.push(lastEdit);
-  const state = from.pop();
+function applySketch(state) {
   mode = state.mode;
   palette = state.palette;
   for (const [name, control] of Object.entries(controls)) control.value = state[name];
   configure();
+}
+
+function restore(from, to) {
+  setPlaying(false);
+  if (!from.length) return;
+  to.push(lastEdit);
+  applySketch(from.pop());
   updateHistory();
 }
 
@@ -244,26 +290,73 @@ function exportPNG() {
   image.toBlob(blob => save(blob, filename));
 }
 
-// The SVG deliberately has a transparent background for reuse in other artwork.
-function exportSVG() {
-  setPlaying(false);
-  const stops = palettes[palette].map((color, i) =>
-    '<stop offset="' + i / 4 + '" stop-color="' + color + '"/>').join('');
+// Each frame has the same number and order of points. SVG viewers can
+// interpolate these paths directly, without scripts or external assets.
+function vectorFrame(state, precision) {
   const paths = [];
-  trace(
-    opacity => paths.push('<path opacity="' + opacity.toFixed(3) + '" d="M'),
-    (x, y) => paths.push(x.toFixed(2) + ',' + y.toFixed(2) + ' '),
-    () => paths.push('"/>'),
+  let points;
+  trace(state,
+    opacity => {
+      points = ['M'];
+      paths.push({ opacity: opacity.toFixed(3) });
+    },
+    (x, y) => points.push(x.toFixed(precision) + ',' + y.toFixed(precision) + ' '),
+    () => { paths.at(-1).d = points.join(''); },
   );
+  return paths;
+}
+
+// Both SVG formats retain a transparent background for reuse in other artwork.
+function saveVector(state, frames) {
+  const stops = palettes[state.palette].map((color, i) =>
+    '<stop offset="' + i / 4 + '" stop-color="' + color + '"/>').join('');
+  const animated = frames.length > 1;
+  const duration = 360 * msPerDegree / state.speed;
+  const paths = frames[0].map(({ opacity, d }, i) => {
+    const path = '<path opacity="' + opacity + '" d="' + d + '"';
+    if (!animated) return path + '/>';
+    const values = frames.map(frame => frame[i].d);
+    values.push(d); // Close the cycle at exactly the selected phase.
+    return path + '><animate attributeName="d" dur="' + duration + 'ms" repeatCount="indefinite" values="' +
+      values.join(';') + '"/></path>';
+  });
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-280 -168 560 336">' +
     '<defs><linearGradient id="ink" gradientUnits="userSpaceOnUse" x1="-230" y1="-90" x2="230" y2="90">' +
     stops + '</linearGradient></defs><g fill="none" stroke="url(#ink)" stroke-width="1.15">' +
     paths.join('') + '</g></svg>';
-  save(new Blob([svg], { type: 'image/svg+xml' }), 'signal-' + mode + '-' + phase.value + '.svg');
+  const suffix = animated ? '-loop.svg' : '.svg';
+  save(new Blob([svg], { type: 'image/svg+xml' }), 'signal-' + state.mode + '-' + state.phase + suffix);
 }
 
-async function copySketch() {
+function exportSVG() {
   setPlaying(false);
+  const state = snapshot();
+  saveVector(state, [vectorFrame(state, 2)]);
+}
+
+async function exportLoop() {
+  setPlaying(false);
+  const state = snapshot();
+  const frames = [];
+  loop.disabled = true;
+  loop.textContent = 'Building…';
+  try {
+    // Yield between batches, and sample only when requested. The editor can
+    // keep working while this snapshot is exported, even at 60 layers.
+    for (let step = 0; step < 360; step += 10) {
+      if (step % 60 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+      frames.push(vectorFrame({ ...state, phase: +state.phase + step }, 1));
+    }
+    saveVector(state, frames);
+  } catch {
+    message.textContent = 'Could not save this loop. Try fewer layers.';
+  } finally {
+    loop.disabled = false;
+    loop.textContent = 'Save loop';
+  }
+}
+
+function sketchURL() {
   const url = new URL(location.pathname, location.origin);
   url.searchParams.set('signal', mode);
   url.searchParams.set('phase', phase.value);
@@ -272,6 +365,12 @@ async function copySketch() {
     if (control.value !== control.defaultValue) url.searchParams.set(name, control.value);
   }
   url.hash = 'signal-sketch';
+  return url;
+}
+
+async function copySketch() {
+  setPlaying(false);
+  const url = sketchURL();
   try {
     await navigator.clipboard.writeText(url.href);
     message.textContent = 'Link copied.';
@@ -317,7 +416,7 @@ function setupStudio() {
     } else {
       slot.replaceWith(signal);
     }
-    settings.hidden = vector.hidden = !open;
+    settings.hidden = vector.hidden = loop.hidden = !open;
     expand.title = open ? 'Close studio' : 'Expand sketch studio';
     expand.setAttribute('aria-label', expand.title);
     if (open) studio.showModal();
@@ -365,11 +464,7 @@ if (context) {
   if (Object.hasOwn(palettes, params.get('palette'))) palette = params.get('palette');
   for (const [key, control] of Object.entries(controls)) {
     const value = params.get(key);
-    const valid = control === speed ? /^\d(\.\d{1,2})?$/ : control === twist ? /^-?\d{1,3}$/ : /^\d{1,3}$/;
-    if (valid.test(value) && +value >= +control.min && +value <= +control.max &&
-        Number.isInteger(+value / Number(control.step || 1))) {
-      control.value = value;
-    }
+    if (validSetting(key, value)) control.value = value;
     control.addEventListener('change', event => {
       event.stopPropagation();
       remember();
@@ -384,6 +479,22 @@ if (context) {
   resize();
   dragPhase();
   setupStudio();
+  if (typeof studio.showModal === 'function') {
+    import('./home-sketchbook.js').then(({ setupBook }) => setupBook({
+      draw, readSketch, save,
+      capture() {
+        setPlaying(false);
+        return snapshot();
+      },
+      load(state) {
+        applySketch(state);
+        remember();
+      },
+    })).catch(() => {
+      // The main editor and image exports also work without the library.
+      signal.querySelector('[data-sketchbook]').hidden = true;
+    });
+  }
   signal.addEventListener('click', event => {
     const button = event.target.closest('[data-signal], [data-palette]');
     if (!button) return;
@@ -398,6 +509,14 @@ if (context) {
   share.querySelector('[data-copy-sketch]').addEventListener('click', copySketch);
   share.querySelector('[data-save-sketch]').addEventListener('click', exportPNG);
   vector.addEventListener('click', exportSVG);
+  loop.addEventListener('click', exportLoop);
+  document.querySelector('.lab-offline .home-primary')?.addEventListener('click', event => {
+    // Preserve unsaved edits across reconnects, even on a second offline retry.
+    setPlaying(false);
+    history.replaceState(null, '', sketchURL());
+    event.preventDefault();
+    location.reload();
+  });
   if ('IntersectionObserver' in window) {
     new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting && frame !== null) setPlaying(false);
